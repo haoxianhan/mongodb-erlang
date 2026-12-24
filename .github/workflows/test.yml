@@ -81,7 +81,7 @@ jobs:
           --health-start-period 15s
     steps:
       - uses: actions/checkout@v7
-      - run: ./rebar3 ct --suite=test/buildinfo_auth_SUITE.erl --suite=test/op_msg_auth_source_SUITE.erl
+      - run: ./rebar3 ct --suite=test/buildinfo_auth_SUITE.erl,test/op_msg_auth_source_SUITE.erl
         env:
           MONGO_AUTH_HOST: mongo82
           MONGO_AUTH_PORT: "27017"
