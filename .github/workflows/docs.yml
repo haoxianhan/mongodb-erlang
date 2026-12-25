@@ -1,0 +1,59 @@
+name: Docs
+
+on:
+  push:
+    branches:
+      - master
+      - v4
+  pull_request:
+    branches:
+      - master
+      - v4
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-docs:
+    name: build-docs (OTP 29)
+    runs-on: ubuntu-24.04
+    container:
+      image: erlang:29.2.1.0@sha256:21ba1edeafb3266afd5e0f95c30bcb41823e9767e8cf78053a7d1efb778baa90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache rebar3
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/rebar3
+          key: ${{ runner.os }}-rebar3-docs-otp-29-${{ hashFiles('rebar.lock', 'rebar.config') }}
+          restore-keys: |
+            ${{ runner.os }}-rebar3-docs-otp-29-
+      - name: Build documentation
+        run: rebar3 ex_doc
+      - name: Verify generated documentation
+        run: test -s doc/index.html
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: doc
+
+  deploy-pages:
+    name: deploy-pages
+    needs: build-docs
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
