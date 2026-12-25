@@ -1,0 +1,8 @@
+[{<<"bson">>,
+  {git,"https://github.com/comtihon/bson-erlang.git",
+       {ref,"f5a8c7030dd0107d2eed99059bc09c53ebe5e5dd"}},
+  0},
+ {<<"poolboy">>,
+  {git,"https://github.com/comtihon/poolboy.git",
+       {ref,"6b5212c4cb20b85e57c9627bb0940c126f4e0766"}},
+  0}].
