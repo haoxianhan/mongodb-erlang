@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Enabled `fail_on_warning` in `erl_opts` and resolved Erlang/OTP 29 compiler warnings across test suites.
+- Resolved Erlang/OTP 29 compiler warnings across test suites under `fail_on_warning`.
 - Consolidated coverage reporting into `.github/workflows/test.yml` with GitHub job summary output.
 - Rewrote `README.md` for `v4` and archived the original 2011 design note to `doc/archive/design-2011.md`.
 - Updated `Makefile` targets to invoke system `rebar3` directly.
