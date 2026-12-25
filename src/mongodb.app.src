@@ -4,5 +4,12 @@
   {vsn, "4.0.0-dev"},
   {registered, []},
   {applications, [kernel, stdlib, bson, crypto, poolboy]},
-  {mod, {mongo_app, []}}
+  {mod, {mongo_app, []}},
+  {licenses, ["Apache-2.0"]},
+  {maintainers, ["haoxianhan"]},
+  {links, [
+    {"GitHub", "https://github.com/haoxianhan/mongodb-erlang"},
+    {"Documentation", "https://haoxianhan.github.io/mongodb-erlang/"},
+    {"Changelog", "https://github.com/haoxianhan/mongodb-erlang/blob/master/CHANGELOG.md"}
+  ]}
 ]}.
