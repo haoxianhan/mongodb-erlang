@@ -28,13 +28,17 @@ buildinfo_auth_regression_test(Config) ->
   Database = ?config(database, Config),
   Host = ?config(mongo_host, Config),
   Port = ?config(mongo_port, Config),
-  Result = catch mc_worker_api:connect([
+  Result = try mc_worker_api:connect([
     {database, Database},
     {login, <<"definitely_invalid_user">>},
     {password, <<"wrong_password">>},
     {host, Host},
     {port, Port}
-  ]),
+  ]) catch
+    error:Reason:Stack -> {'EXIT', {Reason, Stack}};
+    exit:Reason -> {'EXIT', Reason};
+    throw:Reason -> Reason
+  end,
   ?assertMatch({'EXIT', {<<"Can't pass authentication">>, _}}, Result),
   ?assertNot(is_buildinfo_auth_error(Result)),
   ok.
@@ -42,7 +46,7 @@ buildinfo_auth_regression_test(Config) ->
 target() ->
   case os:getenv("MONGO_AUTH_HOST") of
     false ->
-      {"localhost", [27021, 27017]};
+      {mc_test_utils:mongo_auth_host(), [mc_test_utils:mongo_auth_port(), mc_test_utils:mongo_port()]};
     Host ->
       {Host, [env_port()]}
   end.
@@ -59,13 +63,20 @@ find_target(Host, [Port | Rest]) ->
   end.
 
 buildinfo_requires_authentication(Host, Port) ->
-  case catch mc_worker_api:connect([
+  ConnectResult = try mc_worker_api:connect([
     {database, <<"admin">>},
     {host, Host},
     {port, Port}
-  ]) of
+  ]) catch
+    _:_ -> error
+  end,
+  case ConnectResult of
     {ok, Connection} ->
-      Result = catch mc_worker_api:command(Connection, bson:document([{buildinfo, 1}])),
+      Result = try mc_worker_api:command(Connection, bson:document([{buildinfo, 1}])) catch
+        error:Reason:Stack -> {'EXIT', {Reason, Stack}};
+        exit:Reason -> {'EXIT', Reason};
+        throw:Reason -> Reason
+      end,
       mc_worker_api:disconnect(Connection),
       is_buildinfo_auth_error(Result);
     _ ->

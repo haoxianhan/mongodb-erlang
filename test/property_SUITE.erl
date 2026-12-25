@@ -87,7 +87,7 @@ prop_ping_command_idempotent(Config) ->
   Property = ?FORALL(_, integer(),
     begin
       try
-        {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+        {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
         
         {true, Result1} = mc_worker_api:command(Conn, bson:document([{ping, 1}])),
         {true, Result2} = mc_worker_api:command(Conn, bson:document([{ping, 1}])),
@@ -112,7 +112,7 @@ prop_insert_find_roundtrip(Config) ->
   Property = ?FORALL(DocFields, non_empty(list({binary_field(), simple_bson_value()})),
     begin
       Result = try
-        {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+        {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
         
         % Create unique collection name
         Timestamp = erlang:system_time(microsecond),
@@ -160,11 +160,11 @@ prop_protocol_detection_consistent(Config) ->
   Property = ?FORALL(_, integer(),
     begin
       try
-        {ok, Conn1} = mc_worker_api:connect([{database, Database}]),
+        {ok, Conn1} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
         Protocol1 = mc_worker_pid_info:get_protocol_type(Conn1),
         mc_worker_api:disconnect(Conn1),
         
-        {ok, Conn2} = mc_worker_api:connect([{database, Database}]),
+        {ok, Conn2} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
         Protocol2 = mc_worker_pid_info:get_protocol_type(Conn2),
         mc_worker_api:disconnect(Conn2),
         
