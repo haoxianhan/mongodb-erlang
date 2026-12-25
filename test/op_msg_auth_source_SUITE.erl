@@ -13,8 +13,8 @@ all() ->
 
 init_per_suite(Config) ->
   application:ensure_all_started(mongodb),
-  Host = os:getenv("MONGO_AUTH_HOST", "localhost"),
-  Port = list_to_integer(os:getenv("MONGO_AUTH_PORT", "27021")),
+  Host = mc_test_utils:mongo_auth_host(),
+  Port = mc_test_utils:mongo_auth_port(),
   case gen_tcp:connect(Host, Port, [], 1000) of
     {ok, Socket} ->
       gen_tcp:close(Socket),

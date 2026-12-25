@@ -43,7 +43,7 @@ test_auto_protocol_detection(Config) ->
   Database = ?config(database, Config),
   
   %% Connect with auto protocol detection (default)
-  {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
   
   %% Verify protocol type is detected and stored
   ProtocolType = mc_worker_pid_info:get_protocol_type(Conn),
@@ -58,10 +58,10 @@ test_auto_protocol_detection(Config) ->
 test_op_msg_protocol_forced(Config) ->
   Database = ?config(database, Config),
   
-  {ok, Conn} = mc_worker_api:connect([
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([
     {database, Database},
     {use_legacy_protocol, false}
-  ]),
+  ])),
   
   ProtocolType = mc_worker_pid_info:get_protocol_type(Conn),
   ?assertEqual(op_msg, ProtocolType),
@@ -74,10 +74,10 @@ test_legacy_protocol_forced(Config) ->
   Database = ?config(database, Config),
   
   %% This should connect but commands will fail on MongoDB 6.0+
-  {ok, Conn} = mc_worker_api:connect([
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([
     {database, Database},
     {use_legacy_protocol, true}
-  ]),
+  ])),
   
   ProtocolType = mc_worker_pid_info:get_protocol_type(Conn),
   ?assertEqual(legacy, ProtocolType),
@@ -89,10 +89,10 @@ test_legacy_protocol_forced(Config) ->
 test_hello_command_with_op_msg(Config) ->
   Database = ?config(database, Config),
   
-  {ok, Conn} = mc_worker_api:connect([
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([
     {database, Database},
     {use_legacy_protocol, false}
-  ]),
+  ])),
   
   %% Execute hello command
   {true, Result} = mc_worker_api:command(Conn, bson:document([{hello, 1}])),
@@ -109,10 +109,10 @@ test_hello_command_with_op_msg(Config) ->
 test_ismaster_command_with_legacy(Config) ->
   Database = ?config(database, Config),
   
-  {ok, Conn} = mc_worker_api:connect([
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([
     {database, Database},
     {use_legacy_protocol, true}
-  ]),
+  ])),
   
   %% Execute isMaster command
   {true, Result} = mc_worker_api:command(Conn, bson:document([{isMaster, 1}])),
@@ -128,7 +128,7 @@ test_ismaster_command_with_legacy(Config) ->
 test_protocol_type_stored_in_ets(Config) ->
   Database = ?config(database, Config),
   
-  {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
   
   %% Check ETS table directly
   {ok, Info} = mc_worker_pid_info:get_info(Conn),
@@ -144,7 +144,7 @@ test_protocol_type_stored_in_ets(Config) ->
 test_commands_work_with_detected_protocol(Config) ->
   Database = ?config(database, Config),
   
-  {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
   
   %% Test ping command
   {true, PingResult} = mc_worker_api:command(Conn, bson:document([{ping, 1}])),
@@ -170,7 +170,7 @@ test_commands_work_with_detected_protocol(Config) ->
 test_bson_document_formats(Config) ->
   Database = ?config(database, Config),
   
-  {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
   
   %% Test command with tuple BSON document
   TupleDoc = bson:document([{ping, 1}]),

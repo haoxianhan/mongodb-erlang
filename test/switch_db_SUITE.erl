@@ -17,7 +17,7 @@
 -include("mongo_protocol.hrl").
 
 
--compile(export_all).
+-compile([export_all, nowarn_export_all]).
 
 all() ->
   [
@@ -34,11 +34,17 @@ end_per_suite(_Config) ->
 init_per_testcase(Case, Config) ->
   Database = ?config(database, Config),
   %% Try to connect with auth first, fall back to no auth if it fails
-  Connection = case (catch mc_worker_api:connect([{database, Database}, {login, <<"user">>}, {password, <<"test">>}, {w_mode, safe}])) of
+  AuthResult = try mc_worker_api:connect(mc_test_utils:mongo_connect_opts([
+                     {database, Database}, {login, <<"user">>}, {password, <<"test">>}, {w_mode, safe}
+                   ]))
+               catch
+                 _:_ -> auth_failed
+               end,
+  Connection = case AuthResult of
     {ok, Conn} -> Conn;
     _ ->
       %% Auth failed, try without credentials
-      {ok, Conn} = mc_worker_api:connect([{database, Database}, {w_mode, safe}]),
+      {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}, {w_mode, safe}])),
       Conn
   end,
   [{connection, Connection}, {collection, mc_test_utils:collection(?MODULE, Case)} | Config].

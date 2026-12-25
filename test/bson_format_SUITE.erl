@@ -80,7 +80,7 @@ test_bson_append_formats(_Config) ->
 test_command_doc_tuple_format(Config) ->
   Database = ?config(database, Config),
   
-  {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
   
   %% Create command as BSON document (tuple format)
   TupleCmd = bson:document([{ping, 1}]),
@@ -97,7 +97,7 @@ test_command_doc_tuple_format(Config) ->
 test_command_requires_bson_not_map(Config) ->
   Database = ?config(database, Config),
   
-  {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
   
   %% Maps are now accepted by the driver (MongoDB 6 compatibility)
   MapCmd = #{<<"ping">> => 1},
@@ -162,7 +162,7 @@ test_invalid_bson_operations(_Config) ->
 test_nested_document_handling(Config) ->
   Database = ?config(database, Config),
   
-  {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
   
   %% Create command with nested documents
   NestedDoc = bson:document([

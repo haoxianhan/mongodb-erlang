@@ -26,9 +26,14 @@ end_per_suite(_Config) ->
 init_per_testcase(Case, Config) ->
   Database = ?config(database, Config),
   %% Check if we should use auth by testing with a simple worker connection first
-  UseAuth = case (catch mc_worker_api:connect([{database, Database}, 
-                                                 {login, <<"user">>}, 
-                                                 {password, <<"test">>}])) of
+  AuthResult = try mc_worker_api:connect(mc_test_utils:mongo_connect_opts([
+                     {database, Database},
+                     {login, <<"user">>},
+                     {password, <<"test">>}]))
+               catch
+                 _:_ -> auth_failed
+               end,
+  UseAuth = case AuthResult of
     {ok, TestConn} ->
       mc_worker_api:disconnect(TestConn),
       true;
@@ -36,16 +41,17 @@ init_per_testcase(Case, Config) ->
       false
   end,
   
+  Seed = mc_test_utils:mongo_seed(),
   %% Now connect with the pool using the appropriate auth settings
   {ok, Pid} = case UseAuth of
     true ->
       ct:log("Connecting with authentication"),
-      mongo_api:connect(single, ["localhost:27017"],
+      mongo_api:connect(single, [Seed],
         [{pool_size, 1}, {max_overflow, 0}], 
         [{database, Database}, {login, <<"user">>}, {password, <<"test">>}]);
     false ->
       ct:log("Connecting without authentication"),
-      mongo_api:connect(single, ["localhost:27017"],
+      mongo_api:connect(single, [Seed],
         [{pool_size, 1}, {max_overflow, 0}], [{database, Database}])
   end,
   [{connection, Pid}, {collection, mc_test_utils:collection(?MODULE, Case)} | Config].
@@ -82,10 +88,11 @@ ensure_index_test(Config) ->
 %% regardless of application env, we can set the protocol type per connection
 per_connection_protocol_type_test(Config) ->
   {ok, MCWorkerConnection0} =
-    mc_worker:start_link([{database, ?config(database, Config)}
+    mc_worker:start_link(mc_test_utils:mongo_connect_opts([
+      {database, ?config(database, Config)}
       , {w_mode, safe}
       , {use_legacy_protocol, true}
-    ]),
+    ])),
   ?assert(mc_utils:use_legacy_protocol(MCWorkerConnection0)),
   MRef0 = monitor(process, MCWorkerConnection0),
   mc_worker:disconnect(MCWorkerConnection0),
@@ -96,10 +103,11 @@ per_connection_protocol_type_test(Config) ->
     1_000 -> ct:fail("worker didn't halt")
   end,
   {ok, MCWorkerConnection1} =
-    mc_worker:start_link([{database, ?config(database, Config)}
+    mc_worker:start_link(mc_test_utils:mongo_connect_opts([
+      {database, ?config(database, Config)}
       , {w_mode, safe}
       , {use_legacy_protocol, false}
-    ]),
+    ])),
   ?assertNot(mc_utils:use_legacy_protocol(MCWorkerConnection1)),
   MRef1 = monitor(process, MCWorkerConnection1),
   mc_worker:disconnect(MCWorkerConnection1),

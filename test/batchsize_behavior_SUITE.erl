@@ -39,15 +39,20 @@ end_per_suite(_Config) ->
 
 init_per_testcase(TestCase, Config) ->
   %% Try to connect with and without auth
-  Connection = case (catch mc_worker_api:connect([{database, <<"test">>}, 
-                                                    {login, <<"user">>}, 
-                                                    {password, <<"test">>}])) of
+  AuthResult = try mc_worker_api:connect(mc_test_utils:mongo_connect_opts([
+                     {database, <<"test">>},
+                     {login, <<"user">>},
+                     {password, <<"test">>}]))
+               catch
+                 _:_ -> auth_failed
+               end,
+  Connection = case AuthResult of
     {ok, Conn} ->
       ct:log("Connected with authentication"),
       Conn;
     _ ->
       ct:log("Connecting without authentication"),
-      {ok, Conn} = mc_worker_api:connect([{database, <<"test">>}]),
+      {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, <<"test">>}])),
       Conn
   end,
   
