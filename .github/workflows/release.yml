@@ -1,0 +1,182 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-release:
+    name: verify-release (OTP 29)
+    runs-on: ubuntu-24.04
+    container:
+      image: erlang:29.2.1.0@sha256:21ba1edeafb3266afd5e0f95c30bcb41823e9767e8cf78053a7d1efb778baa90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache rebar3
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/rebar3
+          key: ${{ runner.os }}-rebar3-release-otp-29-${{ hashFiles('rebar.lock', 'rebar.config') }}
+          restore-keys: |
+            ${{ runner.os }}-rebar3-release-otp-29-
+      - name: Verify tag matches src/mongodb.app.src vsn
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          APP_VERSION="$(erl -noshell -eval '
+            case file:consult("src/mongodb.app.src") of
+              {ok, [{application, mongodb, Props}]} ->
+                case proplists:get_value(vsn, Props) of
+                  Vsn when is_list(Vsn) ->
+                    io:format("~s~n", [Vsn]),
+                    halt(0);
+                  Other ->
+                    io:format(standard_error, "Invalid vsn in src/mongodb.app.src: ~p~n", [Other]),
+                    halt(1)
+                end;
+              Other ->
+                io:format(standard_error, "Failed to consult src/mongodb.app.src: ~p~n", [Other]),
+                halt(1)
+            end.
+          ')"
+          echo "Tag version: ${TAG_VERSION}"
+          echo "App version: ${APP_VERSION}"
+          if [ "${TAG_VERSION}" != "${APP_VERSION}" ]; then
+            echo "::error::Tag version (${TAG_VERSION}) does not match src/mongodb.app.src vsn (${APP_VERSION})."
+            exit 1
+          fi
+      - name: Verify CHANGELOG.md entry
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "${TAG_VERSION}" == *-* ]]; then
+            echo "Prerelease tag (${TAG_VERSION}): skipping mandatory CHANGELOG.md section check."
+            exit 0
+          fi
+          if ! awk -v ver="${TAG_VERSION}" '
+            BEGIN {
+              prefix = "## [" ver "]"
+              len = length(prefix)
+              found = 0
+            }
+            substr($0, 1, len) == prefix && (length($0) == len || substr($0, len + 1, 1) ~ /[[:space:]]/) {
+              found = 1
+              exit 0
+            }
+            END {
+              exit (found ? 0 : 1)
+            }
+          ' CHANGELOG.md; then
+            echo "::error::CHANGELOG.md is missing a matching '## [${TAG_VERSION}]' section."
+            exit 1
+          fi
+          echo "Found matching CHANGELOG.md section for ${TAG_VERSION}."
+      - name: Compile
+        run: rebar3 compile
+      - name: Run xref
+        run: rebar3 xref
+      - name: Run Elvis lint
+        run: rebar3 lint
+      - name: Run EUnit tests
+        run: rebar3 eunit
+      - name: Run Common Test unit suites
+        run: rebar3 ct --spec=test/unit.spec
+      - name: Build documentation
+        run: rebar3 ex_doc
+      - name: Verify generated documentation
+        run: test -s doc/index.html
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: doc
+
+  github-release:
+    name: github-release
+    needs: verify-release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG_NAME="${GITHUB_REF_NAME}"
+          TAG_VERSION="${TAG_NAME#v}"
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            echo "GitHub Release ${TAG_NAME} already exists; skipping creation."
+            exit 0
+          fi
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "${NOTES_FILE}"' EXIT
+          awk -v ver="${TAG_VERSION}" '
+            BEGIN {
+              prefix = "## [" ver "]"
+              len = length(prefix)
+              in_section = 0
+            }
+            substr($0, 1, len) == prefix && (length($0) == len || substr($0, len + 1, 1) ~ /[[:space:]]/) {
+              in_section = 1
+              next
+            }
+            in_section && (/^## / || /^\[[^]]+\]:[[:space:]]/) {
+              exit 0
+            }
+            in_section {
+              lines[++n] = $0
+            }
+            END {
+              start = 1
+              while (start <= n && lines[start] ~ /^[[:space:]]*$/) start++
+              end = n
+              while (end >= start && lines[end] ~ /^[[:space:]]*$/) end--
+              for (i = start; i <= end; i++) {
+                print lines[i]
+              }
+            }
+          ' CHANGELOG.md > "${NOTES_FILE}"
+
+          ARGS=(
+            "${TAG_NAME}"
+            --title "${TAG_NAME}"
+            --verify-tag
+          )
+          if [[ "${TAG_NAME}" == *-* ]]; then
+            ARGS+=(--prerelease)
+          fi
+          if [[ -s "${NOTES_FILE}" ]]; then
+            ARGS+=(--notes-file "${NOTES_FILE}")
+          else
+            ARGS+=(--generate-notes)
+          fi
+          gh release create "${ARGS[@]}"
+
+  deploy-pages:
+    name: deploy-pages
+    needs: verify-release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
