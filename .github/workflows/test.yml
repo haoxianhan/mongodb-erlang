@@ -18,6 +18,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  unit:
+    name: unit (OTP ${{ matrix.erlang }})
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - erlang: 27
+            erlang_image: &erlang27 erlang:27.3.4.21@sha256:ae2a8d28ccd50b50e2955062110f0f7647f68abaa9b879563697d5153576d218
+          - erlang: 28
+            erlang_image: &erlang28 erlang:28.5.0.11@sha256:a352701da4ba68f5b29e3794e6cfbaa5ba09946a8a5404c41738a64727f9a7de
+          - erlang: 29
+            erlang_image: &erlang29 erlang:29.2.1.0@sha256:21ba1edeafb3266afd5e0f95c30bcb41823e9767e8cf78053a7d1efb778baa90
+    container:
+      image: ${{ matrix.erlang_image }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache rebar3
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/rebar3
+          key: ${{ runner.os }}-rebar3-otp-${{ matrix.erlang }}-${{ hashFiles('rebar.lock', 'rebar.config') }}
+          restore-keys: |
+            ${{ runner.os }}-rebar3-otp-${{ matrix.erlang }}-
+      - name: Compile
+        run: rebar3 compile
+      - name: Run EUnit tests
+        run: rebar3 eunit
+      - name: Run Common Test unit suites
+        run: rebar3 ct --spec=test/unit.spec
+      - name: CT Logs
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: erlang-${{ matrix.erlang }}-unit-ct_logs
+          path: _build/test/logs/
+          retention-days: 5
+
   test:
     name: test (OTP ${{ matrix.erlang }}, MongoDB ${{ matrix.mongodb }})
     runs-on: ubuntu-24.04
@@ -25,7 +62,7 @@ jobs:
       matrix:
         include:
           - erlang: 27
-            erlang_image: &erlang27 erlang:27.3.4.21@sha256:ae2a8d28ccd50b50e2955062110f0f7647f68abaa9b879563697d5153576d218
+            erlang_image: *erlang27
             mongodb: "7.0"
             mongo_image: &mongo70 mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
           - erlang: 27
@@ -33,7 +70,7 @@ jobs:
             mongodb: "8.0"
             mongo_image: &mongo80 mongo:8.0.40@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
           - erlang: 28
-            erlang_image: &erlang28 erlang:28.5.0.11@sha256:a352701da4ba68f5b29e3794e6cfbaa5ba09946a8a5404c41738a64727f9a7de
+            erlang_image: *erlang28
             mongodb: "7.0"
             mongo_image: *mongo70
           - erlang: 28
@@ -41,7 +78,7 @@ jobs:
             mongodb: "8.0"
             mongo_image: *mongo80
           - erlang: 29
-            erlang_image: &erlang29 erlang:29.2.1.0@sha256:21ba1edeafb3266afd5e0f95c30bcb41823e9767e8cf78053a7d1efb778baa90
+            erlang_image: *erlang29
             mongodb: "7.0"
             mongo_image: *mongo70
           - erlang: 29
@@ -120,10 +157,8 @@ jobs:
                 halt(1)
             end.
           '
-      - name: Run EUnit tests
-        run: rebar3 eunit
-      - name: Run Common Test suites
-        run: rebar3 ct
+      - name: Run Common Test integration suites
+        run: rebar3 ct --spec=test/integration.spec
       - name: CT Logs
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
