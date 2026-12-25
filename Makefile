@@ -31,6 +31,13 @@ eunit:
 ct: app
 	rebar3 ct
 
+test-unit: app
+	rebar3 eunit
+	rebar3 ct --spec=test/unit.spec
+
+test-integration: app
+	rebar3 ct --spec=test/integration.spec
+
 report-rebar3-version:
 	rebar3 version
 
@@ -57,4 +64,4 @@ compose-up-rs:
 compose-down:
 	docker compose --profile rs down -v
 
-.PHONY: all deps app clean docs clean-docs tests eunit ct dialyzer xref lint check report-rebar3-version compose-up compose-up-rs compose-down
+.PHONY: all deps app clean docs clean-docs tests eunit ct test-unit test-integration dialyzer xref lint check report-rebar3-version compose-up compose-up-rs compose-down
