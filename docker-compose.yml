@@ -47,6 +47,8 @@ services:
     command: ["mongod", "--replSet", "rs0", "--port", "27018", "--bind_ip_all", "--oplogSize", "128"]
     ports:
       - "27018:27018"
+      - "27019:27019"
+      - "27020:27020"
     volumes:
       - mongodb-rs0-0-data:/data/db
     healthcheck:
@@ -59,9 +61,10 @@ services:
   mongodb-rs0-1:
     <<: *mongo-image
     profiles: ["rs"]
+    network_mode: "service:mongodb-rs0-0"
+    depends_on:
+      - mongodb-rs0-0
     command: ["mongod", "--replSet", "rs0", "--port", "27019", "--bind_ip_all", "--oplogSize", "128"]
-    ports:
-      - "27019:27019"
     volumes:
       - mongodb-rs0-1-data:/data/db
     healthcheck:
@@ -74,9 +77,10 @@ services:
   mongodb-rs0-2:
     <<: *mongo-image
     profiles: ["rs"]
+    network_mode: "service:mongodb-rs0-0"
+    depends_on:
+      - mongodb-rs0-0
     command: ["mongod", "--replSet", "rs0", "--port", "27020", "--bind_ip_all", "--oplogSize", "128"]
-    ports:
-      - "27020:27020"
     volumes:
       - mongodb-rs0-2-data:/data/db
     healthcheck:
@@ -90,6 +94,7 @@ services:
     <<: *mongo-image
     profiles: ["rs"]
     restart: "no"
+    network_mode: "service:mongodb-rs0-0"
     depends_on:
       mongodb-rs0-0:
         condition: service_healthy
@@ -97,7 +102,7 @@ services:
         condition: service_healthy
       mongodb-rs0-2:
         condition: service_healthy
-    entrypoint: ["mongosh", "mongodb://mongodb-rs0-0:27018/admin", "--quiet", "--eval"]
+    entrypoint: ["mongosh", "mongodb://localhost:27018/admin", "--quiet", "--eval"]
     command:
       - |
         let initialized = false;
@@ -113,9 +118,9 @@ services:
           const res = rs.initiate({
             _id: "rs0",
             members: [
-              { _id: 0, host: "mongodb-rs0-0:27018" },
-              { _id: 1, host: "mongodb-rs0-1:27019" },
-              { _id: 2, host: "mongodb-rs0-2:27020" }
+              { _id: 0, host: "localhost:27018" },
+              { _id: 1, host: "localhost:27019" },
+              { _id: 2, host: "localhost:27020" }
             ]
           });
           if (res.ok !== 1 && res.codeName !== "AlreadyInitialized") {
