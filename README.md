@@ -174,11 +174,15 @@ Doc = mc_worker_api:find_one(
 ok = mc_cursor:close(Cursor).
 ```
 
-Always close cursors when you stop reading early. `mc_cursor:rest/1` drains all remaining documents and closes the cursor automatically:
+Always close cursors explicitly with `mc_cursor:close/1` (for example in a `try ... after` block), including after draining results with `mc_cursor:rest/1`:
 
 ```erlang
 {ok, Cursor} = mc_worker_api:find(Conn, Collection, #{}),
-AllDocs = mc_cursor:rest(Cursor).
+AllDocs = try
+  mc_cursor:rest(Cursor)
+after
+  mc_cursor:close(Cursor)
+end.
 ```
 
 `mc_cursor` also provides `next_batch/1,2`, `take/2,3`, `foldl/4,5`, and `map/3`.
