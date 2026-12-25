@@ -1,22 +1,46 @@
 name: Runs Dialyzer
 
 on:
+  push:
+    branches:
+      - master
+      - v4
   pull_request:
     branches:
       - master
+      - v4
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   dialyzer:
+    name: dialyzer (OTP ${{ matrix.erlang }})
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - erlang: 27
+            image: erlang:27.3.4.21@sha256:ae2a8d28ccd50b50e2955062110f0f7647f68abaa9b879563697d5153576d218
+          - erlang: 29
+            image: erlang:29.2.1.0@sha256:21ba1edeafb3266afd5e0f95c30bcb41823e9767e8cf78053a7d1efb778baa90
     container:
-      image: erlang:24.3.4.17-slim@sha256:35d0ab4662a5a26b21ad5d4711b49ebdc2cf6df10e3e0b4a6c060f43c09a41af
+      image: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v7
       - name: Cache PLTs
         id: cache-plts
         uses: actions/cache@v6
         with:
-          path: ~/.cache/rebar3/
-          key: ${{ runner.os }}-erlang-${{ hashFiles(format('{0}{1}', github.workspace, '/rebar.lock')) }}
-      - run: apt-get update && apt-get --yes install git
-      - run: ./rebar3 dialyzer
+          path: |
+            ~/.cache/rebar3/
+            _build/default/rebar3_*_plt
+          key: ${{ runner.os }}-dialyzer-otp-${{ matrix.erlang }}-${{ hashFiles('rebar.lock', 'rebar.config') }}
+          restore-keys: |
+            ${{ runner.os }}-dialyzer-otp-${{ matrix.erlang }}-
+      - name: Run Dialyzer
+        run: rebar3 dialyzer

@@ -1,74 +1,294 @@
 name: Run tests
 
 on:
+  push:
+    branches:
+      - master
+      - v4
   pull_request:
     branches:
       - master
+      - v4
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    name: test (${{ matrix.erlang }}, ${{ matrix.mongodb }})
+  unit:
+    name: unit (OTP ${{ matrix.erlang }})
     runs-on: ubuntu-24.04
     strategy:
       matrix:
         include:
-          # MongoDB 5.0.2 needs Bullseye's libssl1.1. Use Bookworm for 6.0 and 7.0.
-          - erlang: 24
-            mongodb: "5.0.2"
-            image: erlang:24.3.4.17@sha256:487a2192d2bb9a9241e1b908ffce8efb19b1152a59cd25eb9ccc5470729e2eb1
-          - erlang: 24
-            mongodb: "6.0.16"
-            image: erlang:24.3.4.17@sha256:49e6634c692ca23fb66b4f73592d4b03d1ec506bb9ac342c88da1145b648f9d5
-          - erlang: 25
-            mongodb: "5.0.2"
-            image: erlang:25.3.2.21@sha256:190663f7986cd78f889941671f5aac44b0c1c8f7c031e08a978b2910117889eb
-          - erlang: 25
-            mongodb: "6.0.16"
-            image: erlang:25.3.2.21@sha256:a7292ee0ddf42c50dc29363433353202a72cd0f8ae44c00b3b6b1a277c69a090
-          - erlang: 26
-            mongodb: "6.0.16"
-            image: &erlang26 erlang:26.2.5.21@sha256:26fbbe7a3eed809fce152dc8955e7aaad0d764031c60130377dfd53c6f1a3323
-          - erlang: 26
-            mongodb: "7.0.12"
-            image: *erlang26
+          - erlang: 27
+            erlang_image: &erlang27 erlang:27.3.4.21@sha256:ae2a8d28ccd50b50e2955062110f0f7647f68abaa9b879563697d5153576d218
+          - erlang: 28
+            erlang_image: &erlang28 erlang:28.5.0.11@sha256:a352701da4ba68f5b29e3794e6cfbaa5ba09946a8a5404c41738a64727f9a7de
+          - erlang: 29
+            erlang_image: &erlang29 erlang:29.2.1.0@sha256:21ba1edeafb3266afd5e0f95c30bcb41823e9767e8cf78053a7d1efb778baa90
     container:
-      image: ${{ matrix.image }}
+      image: ${{ matrix.erlang_image }}
     steps:
       - uses: actions/checkout@v7
-      - run: ./scripts/install_mongo_debian.sh ${{ matrix.mongodb }}
-      - run: ./scripts/start_mongo_single_node.sh
-      - run: ./scripts/start_mongo_cluster.sh
-      - run: ./scripts/start_mongo_auth.sh
-      - run: ./rebar3 eunit
-      - run: ./rebar3 ct
-      - name: Archive Replica Set Logs
-        uses: actions/upload-artifact@v7
-        if: failure()
+      - name: Cache rebar3
+        uses: actions/cache@v6
         with:
-          name: erlang-${{ matrix.erlang }}-mongodb-${{ matrix.mongodb }}-mongodb_replica_set_logs
-          path: rs0-logs
-          retention-days: 1
-      - name: Archive Single Node Log
-        uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: erlang-${{ matrix.erlang }}-mongodb-${{ matrix.mongodb }}-single_node.log
-          path: single_node.log
-          retention-days: 1
+          path: ~/.cache/rebar3
+          key: ${{ runner.os }}-rebar3-otp-${{ matrix.erlang }}-${{ hashFiles('rebar.lock', 'rebar.config') }}
+          restore-keys: |
+            ${{ runner.os }}-rebar3-otp-${{ matrix.erlang }}-
+      - name: Compile
+        run: rebar3 compile
+      - name: Run EUnit tests
+        run: rebar3 eunit
+      - name: Run Common Test unit suites
+        run: rebar3 ct --spec=test/unit.spec
       - name: CT Logs
         uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: erlang-${{ matrix.erlang }}-unit-ct_logs
+          path: _build/test/logs/
+          retention-days: 5
+
+  test:
+    name: test (OTP ${{ matrix.erlang }}, MongoDB ${{ matrix.mongodb }})
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - erlang: 27
+            erlang_image: *erlang27
+            mongodb: "7.0"
+            mongo_image: &mongo70 mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
+          - erlang: 27
+            erlang_image: *erlang27
+            mongodb: "8.0"
+            mongo_image: &mongo80 mongo:8.0.40@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+          - erlang: 28
+            erlang_image: *erlang28
+            mongodb: "7.0"
+            mongo_image: *mongo70
+          - erlang: 28
+            erlang_image: *erlang28
+            mongodb: "8.0"
+            mongo_image: *mongo80
+          - erlang: 29
+            erlang_image: *erlang29
+            mongodb: "7.0"
+            mongo_image: *mongo70
+          - erlang: 29
+            erlang_image: *erlang29
+            mongodb: "8.0"
+            mongo_image: *mongo80
+    container:
+      image: ${{ matrix.erlang_image }}
+    services:
+      mongo:
+        image: ${{ matrix.mongo_image }}
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 15s
+      mongo-auth:
+        image: ${{ matrix.mongo_image }}
+        env:
+          MONGO_INITDB_ROOT_USERNAME: admin
+          MONGO_INITDB_ROOT_PASSWORD: admin123
+          MONGO_INITDB_DATABASE: admin
+        options: >-
+          --health-cmd "mongosh mongodb://admin:admin123@localhost:27017/admin?authSource=admin --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 15s
+    env:
+      MONGO_HOST: mongo
+      MONGO_PORT: "27017"
+      MONGO_AUTH_HOST: mongo-auth
+      MONGO_AUTH_PORT: "27017"
+      MONGO_AUTH_USER: admin
+      MONGO_AUTH_PASSWORD: admin123
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache rebar3
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/rebar3
+          key: ${{ runner.os }}-rebar3-otp-${{ matrix.erlang }}-${{ hashFiles('rebar.lock', 'rebar.config') }}
+          restore-keys: |
+            ${{ runner.os }}-rebar3-otp-${{ matrix.erlang }}-
+      - name: Compile
+        run: rebar3 compile
+      - name: Bootstrap testuser in mongo-auth
+        run: |
+          erl -noshell -pa _build/default/lib/*/ebin -eval '
+            try
+              {ok, _} = application:ensure_all_started(mongodb),
+              {ok, Conn} = mc_worker_api:connect([
+                {host, os:getenv("MONGO_AUTH_HOST", "mongo-auth")},
+                {port, list_to_integer(os:getenv("MONGO_AUTH_PORT", "27017"))},
+                {database, <<"test">>},
+                {auth_source, <<"admin">>},
+                {login, list_to_binary(os:getenv("MONGO_AUTH_USER", "admin"))},
+                {password, list_to_binary(os:getenv("MONGO_AUTH_PASSWORD", "admin123"))}
+              ]),
+              Cmd = {<<"createUser">>, <<"testuser">>,
+                     <<"pwd">>, <<"testpass">>,
+                     <<"roles">>, [#{<<"role">> => <<"readWrite">>, <<"db">> => <<"test">>}]},
+              try mc_worker_api:command(Conn, Cmd) of
+                {true, _} -> ok;
+                {false, #{<<"code">> := 51003}} -> ok
+              catch
+                error:{error, {op_msg_response, #{<<"code">> := 51003}}} -> ok
+              end,
+              mc_worker_api:disconnect(Conn),
+              io:format("Bootstrapped testuser in test database~n"),
+              halt(0)
+            catch
+              Class:Reason:Stack ->
+                io:format(standard_error, "Failed to bootstrap testuser: ~p:~p~n~p~n", [Class, Reason, Stack]),
+                halt(1)
+            end.
+          '
+      - name: Run Common Test integration suites
+        run: rebar3 ct --spec=test/integration.spec
+      - name: CT Logs
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: erlang-${{ matrix.erlang }}-mongodb-${{ matrix.mongodb }}-ct_logs
+          path: _build/test/logs/
+          retention-days: 5
+
+  test_coverage:
+    name: test_coverage (OTP 29, MongoDB 8.0)
+    runs-on: ubuntu-24.04
+    container:
+      image: *erlang29
+    services:
+      mongo:
+        image: *mongo80
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 15s
+      mongo-auth:
+        image: *mongo80
+        env:
+          MONGO_INITDB_ROOT_USERNAME: admin
+          MONGO_INITDB_ROOT_PASSWORD: admin123
+          MONGO_INITDB_DATABASE: admin
+        options: >-
+          --health-cmd "mongosh mongodb://admin:admin123@localhost:27017/admin?authSource=admin --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 15s
+    env:
+      MONGO_HOST: mongo
+      MONGO_PORT: "27017"
+      MONGO_AUTH_HOST: mongo-auth
+      MONGO_AUTH_PORT: "27017"
+      MONGO_AUTH_USER: admin
+      MONGO_AUTH_PASSWORD: admin123
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache rebar3
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/rebar3
+          key: ${{ runner.os }}-rebar3-otp-29-${{ hashFiles('rebar.lock', 'rebar.config') }}
+          restore-keys: |
+            ${{ runner.os }}-rebar3-otp-29-
+      - name: Compile
+        run: rebar3 compile
+      - name: Bootstrap testuser in mongo-auth
+        run: |
+          erl -noshell -pa _build/default/lib/*/ebin -eval '
+            try
+              {ok, _} = application:ensure_all_started(mongodb),
+              {ok, Conn} = mc_worker_api:connect([
+                {host, os:getenv("MONGO_AUTH_HOST", "mongo-auth")},
+                {port, list_to_integer(os:getenv("MONGO_AUTH_PORT", "27017"))},
+                {database, <<"test">>},
+                {auth_source, <<"admin">>},
+                {login, list_to_binary(os:getenv("MONGO_AUTH_USER", "admin"))},
+                {password, list_to_binary(os:getenv("MONGO_AUTH_PASSWORD", "admin123"))}
+              ]),
+              Cmd = {<<"createUser">>, <<"testuser">>,
+                     <<"pwd">>, <<"testpass">>,
+                     <<"roles">>, [#{<<"role">> => <<"readWrite">>, <<"db">> => <<"test">>}]},
+              try mc_worker_api:command(Conn, Cmd) of
+                {true, _} -> ok;
+                {false, #{<<"code">> := 51003}} -> ok
+              catch
+                error:{error, {op_msg_response, #{<<"code">> := 51003}}} -> ok
+              end,
+              mc_worker_api:disconnect(Conn),
+              io:format("Bootstrapped testuser in test database~n"),
+              halt(0)
+            catch
+              Class:Reason:Stack ->
+                io:format(standard_error, "Failed to bootstrap testuser: ~p:~p~n~p~n", [Class, Reason, Stack]),
+                halt(1)
+            end.
+          '
+      - name: Run EUnit tests with coverage
+        run: rebar3 eunit --cover --cover_export_name eunit
+      - name: Run Common Test suites with coverage
+        run: rebar3 ct --cover --cover_export_name ct
+      - name: Generate coverage report and job summary
+        run: |
+          COVER_OUTPUT="$(rebar3 cover --verbose)"
+          printf '%s\n' "$COVER_OUTPUT"
+          {
+            echo "## Coverage Summary (OTP 29, MongoDB 8.0)"
+            echo ""
+            echo "| Module | Coverage |"
+            echo "| :--- | ---: |"
+            printf '%s\n' "$COVER_OUTPUT" | awk -F'|' '
+              NF >= 4 && $2 !~ /---/ && $2 !~ /module/ {
+                gsub(/^ +| +$/, "", $2)
+                gsub(/^ +| +$/, "", $3)
+                if ($2 == "total") {
+                  printf "| **%s** | **%s** |\n", $2, $3
+                } else if ($2 != "") {
+                  printf "| `%s` | %s |\n", $2, $3
+                }
+              }
+            '
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Coverage Report
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: erlang-29-mongodb-8.0-coverage_report
+          path: _build/test/cover/
+          retention-days: 5
+      - name: CT Logs
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: erlang-29-mongodb-8.0-coverage-ct_logs
           path: _build/test/logs/
           retention-days: 5
 
   buildinfo_auth_regression:
     runs-on: ubuntu-24.04
     container:
-      image: *erlang26
+      image: *erlang29
     services:
       mongo82:
-        image: mongo:8.2.5@sha256:60aa240412f473f672ec8b282fd5651aa156dcc7a220f81f5381ce768ccc3167
+        image: mongo:8.2.12@sha256:e0ce8c35124d4a9f9785532d1f268f39e9728ffa1cb38f46fa482436424c4bd3
         env:
           MONGO_INITDB_ROOT_USERNAME: admin
           MONGO_INITDB_ROOT_PASSWORD: admin
@@ -81,7 +301,15 @@ jobs:
           --health-start-period 15s
     steps:
       - uses: actions/checkout@v7
-      - run: ./rebar3 ct --suite=test/buildinfo_auth_SUITE.erl --suite=test/op_msg_auth_source_SUITE.erl
+      - name: Cache rebar3
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/rebar3
+          key: ${{ runner.os }}-rebar3-otp-29-${{ hashFiles('rebar.lock', 'rebar.config') }}
+          restore-keys: |
+            ${{ runner.os }}-rebar3-otp-29-
+      - name: Run buildInfo and OP_MSG authSource regression suites
+        run: rebar3 ct --suite=test/buildinfo_auth_SUITE.erl,test/op_msg_auth_source_SUITE.erl
         env:
           MONGO_AUTH_HOST: mongo82
           MONGO_AUTH_PORT: "27017"
@@ -89,7 +317,8 @@ jobs:
           MONGO_AUTH_PASSWORD: admin
       - name: CT Logs
         uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
-          name: mongodb-8.2.5-auth-buildinfo-regression-ct_logs
+          name: mongodb-8.2.12-auth-buildinfo-regression-ct_logs
           path: _build/test/logs/
           retention-days: 5
