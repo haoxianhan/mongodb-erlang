@@ -28,39 +28,73 @@ jobs:
           - erlang: 26
             mongodb: "6.0.16"
             image: &erlang26 erlang:26.2.5.21@sha256:26fbbe7a3eed809fce152dc8955e7aaad0d764031c60130377dfd53c6f1a3323
-          - erlang: 26
+          - &coverage_target
+            erlang: 26
             mongodb: "7.0.12"
             image: *erlang26
-    container:
+    container: &test_container
       image: ${{ matrix.image }}
-    steps:
+    steps: &test_steps
       - uses: actions/checkout@v7
       - run: ./scripts/install_mongo_debian.sh ${{ matrix.mongodb }}
       - run: ./scripts/start_mongo_single_node.sh
       - run: ./scripts/start_mongo_cluster.sh
       - run: ./scripts/start_mongo_auth.sh
-      - run: ./rebar3 eunit
-      - run: ./rebar3 ct
-      - name: Archive Replica Set Logs
+      - run: ./rebar3 eunit ${{ env.COVER_FLAG }}
+      - run: ./rebar3 ct ${{ env.COVER_FLAG }}
+      - name: Generate coverage report and summary
+        if: env.COVER_FLAG
+        shell: bash
+        run: |
+          dir=_build/test/cover
+          test -s "$dir/eunit.coverdata"
+          test -s "$dir/ct.coverdata"
+          ./rebar3 cover --verbose | tee "$dir/coverage.txt"
+          test -s "$dir/index.html"
+
+          {
+            echo '### Line coverage (OTP ${{ matrix.erlang }}, MongoDB ${{ matrix.mongodb }})'
+            echo '```text'
+            grep -E '^[[:space:]]*\|' "$dir/coverage.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage report
+        if: env.COVER_FLAG
         uses: actions/upload-artifact@v7
-        if: failure()
         with:
-          name: erlang-${{ matrix.erlang }}-mongodb-${{ matrix.mongodb }}-mongodb_replica_set_logs
-          path: rs0-logs
-          retention-days: 1
-      - name: Archive Single Node Log
+          name: erlang-${{ matrix.erlang }}-mongodb-${{ matrix.mongodb }}-coverage_report
+          path: _build/test/cover/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Archive MongoDB logs
+        if: failure()
         uses: actions/upload-artifact@v7
-        if: failure()
         with:
-          name: erlang-${{ matrix.erlang }}-mongodb-${{ matrix.mongodb }}-single_node.log
-          path: single_node.log
-          retention-days: 1
+          name: ${{ github.job }}-erlang-${{ matrix.erlang }}-mongodb-${{ matrix.mongodb }}-mongodb_logs
+          path: |
+            rs0-logs/
+            single_node.log
+            /tmp/mongodb-auth.log
+          retention-days: 5
       - name: CT Logs
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: erlang-${{ matrix.erlang }}-mongodb-${{ matrix.mongodb }}-ct_logs
+          name: ${{ github.job }}-erlang-${{ matrix.erlang }}-mongodb-${{ matrix.mongodb }}-ct_logs
           path: _build/test/logs/
           retention-days: 5
+
+  test_coverage:
+    name: test_coverage (${{ matrix.erlang }}, ${{ matrix.mongodb }})
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - *coverage_target
+    container: *test_container
+    env:
+      COVER_FLAG: --cover
+    steps: *test_steps
 
   buildinfo_auth_regression:
     runs-on: ubuntu-24.04
@@ -81,13 +115,14 @@ jobs:
           --health-start-period 15s
     steps:
       - uses: actions/checkout@v7
-      - run: ./rebar3 ct --suite=test/buildinfo_auth_SUITE.erl --suite=test/op_msg_auth_source_SUITE.erl
+      - run: ./rebar3 ct --suite=test/buildinfo_auth_SUITE.erl,test/op_msg_auth_source_SUITE.erl
         env:
           MONGO_AUTH_HOST: mongo82
           MONGO_AUTH_PORT: "27017"
           MONGO_AUTH_USER: admin
           MONGO_AUTH_PASSWORD: admin
       - name: CT Logs
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: mongodb-8.2.5-auth-buildinfo-regression-ct_logs
