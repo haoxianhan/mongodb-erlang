@@ -2,11 +2,12 @@
 -behaviour(gen_server).
 
 -include("mongo_protocol.hrl").
+-include_lib("kernel/include/logger.hrl").
 
 -define(WRITE(Req), is_record(Req, insert); is_record(Req, update); is_record(Req, delete)).
 -define(READ(Req), is_record(Request, 'query'); is_record(Request, getmore)).
 -define(OP_MSG(Req), is_record(Request, 'op_msg_command'); is_record(Request, 'op_msg_write_op')).
--define(LOG_DEFAULT_DB, fun() -> error_logger:info_msg("Using default 'test' database"), <<"test">> end).
+-define(LOG_DEFAULT_DB, fun() -> ?LOG_INFO("Using default 'test' database", #{domain => [mongodb, worker]}), <<"test">> end).
 
 -export([start_link/1, database/2, disconnect/1, hibernate/1]).
 -export([
@@ -118,7 +119,7 @@ handle_info({Net, _Socket, Data}, State = #state{request_storage = RequestStorag
   UState = need_hibernate(byte_size(Buffer), State),
   {noreply, UState#state{buffer = Pending, request_storage = UReqStor}};
 handle_info({NetR, _Socket}, State) when NetR =:= tcp_closed; NetR =:= ssl_closed ->
-  error_logger:info_msg("MongoDB connection closed by server: ~p, socket: ~p", [NetR, State#state.socket]),
+  ?LOG_INFO("MongoDB connection closed by server: ~p, socket: ~p", [NetR, State#state.socket], #{domain => [mongodb, worker]}),
   {stop, {shutdown, NetR}, State};
 handle_info(hibernate, State) ->
   {noreply, State#state{hibernate_timer = undefined}, hibernate};

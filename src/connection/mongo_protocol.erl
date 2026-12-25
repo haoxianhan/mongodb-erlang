@@ -10,6 +10,7 @@
 
 -include("mongo_protocol.hrl").
 -include_lib("bson/include/bson_binary.hrl").
+-include_lib("kernel/include/logger.hrl").
 
 % A notice is an asynchronous message sent to the server (no reply expected)
 -type notice() :: #insert{} | #update{} | #delete{} | #killcursor{} | #ensure_index{}.
@@ -107,8 +108,9 @@ put_message(Db, #op_msg_command{} = OpMsg, _RequestId) ->
     >>
   catch
     error:Reason:Stacktrace ->
-      error_logger:error_msg("put_message failed for op_msg_command:~nOpMsg: ~p~nReason: ~p~nStacktrace: ~p~n",
-                             [OpMsg, Reason, Stacktrace]),
+      ?LOG_ERROR("put_message failed for op_msg_command:~nOpMsg: ~p~nReason: ~p~nStacktrace: ~p",
+                 [OpMsg, Reason, Stacktrace],
+                 #{domain => [mongodb, protocol]}),
       error({put_message_failed, Reason, OpMsg})
   end.
 

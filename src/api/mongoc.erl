@@ -9,6 +9,7 @@
 
 -include("mongoc.hrl").
 -include("mongo_protocol.hrl").
+-include_lib("kernel/include/logger.hrl").
 
 -export([
   connect/3,
@@ -62,19 +63,19 @@ transaction(Topology, Transaction, Options, Timeout) ->
       catch
         error:not_master ->
           mc_topology:update_topology(Topology),
-          error_logger:error_msg("transaction error:~p reason:~p~n", [error, not_master]),
+          ?LOG_ERROR("transaction error:~p reason:~p", [error, not_master], #{domain => [mongodb, mongoc]}),
           {error, not_master};
         error:{bad_query, {not_master, _}} ->
           mc_topology:update_topology(Topology),
-          error_logger:error_msg("transaction error:~p reason:~p~n", [error, not_master]),
+          ?LOG_ERROR("transaction error:~p reason:~p", [error, not_master], #{domain => [mongodb, mongoc]}),
           {error, not_master};
         E:R ->
           mc_topology:update_topology(Topology),
-          error_logger:error_msg("transaction error:~p reason:~p~n", [E, R]),
+          ?LOG_ERROR("transaction error:~p reason:~p", [E, R], #{domain => [mongodb, mongoc]}),
           {error, R}
       end;
     Error ->
-      error_logger:error_msg("mc_topology get_pool error:~p~n", [Error]),
+      ?LOG_ERROR("mc_topology get_pool error:~p", [Error], #{domain => [mongodb, mongoc]}),
       Error
   end.
 
