@@ -31,6 +31,13 @@ eunit:
 ct: app
 	rebar3 ct
 
+test-unit: app
+	rebar3 eunit
+	rebar3 ct --spec=test/unit.spec
+
+test-integration: app
+	rebar3 ct --spec=test/integration.spec
+
 report-rebar3-version:
 	rebar3 version
 
@@ -38,4 +45,4 @@ report-rebar3-version:
 dialyzer:
 	rebar3 dialyzer
 
-.PHONY: all deps app clean docs clean-docs tests eunit ct dialyzer report-rebar3-version
+.PHONY: all deps app clean docs clean-docs tests eunit ct test-unit test-integration dialyzer report-rebar3-version
