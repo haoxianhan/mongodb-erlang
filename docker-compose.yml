@@ -1,9 +1,152 @@
-version: '3.1'
+x-mongo-image: &mongo-image
+  image: ${MONGO_IMAGE:-mongo:8.0.40@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c}
 
 services:
- mongodb:
-  image: mongo:9.0.9@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5
-  container_name: "mongodb"
-  ports:
-      - 27017:27017
-  command: mongod --logpath=/dev/null
+  mongodb:
+    <<: *mongo-image
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ping:1}).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  mongodb-auth:
+    <<: *mongo-image
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: admin123
+      MONGO_INITDB_DATABASE: admin
+    ports:
+      - "27021:27017"
+    volumes:
+      - ./test/mongo-init-auth.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
+      - mongodb-auth-data:/data/db
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mongosh",
+          "mongodb://admin:admin123@localhost:27017/admin?authSource=admin",
+          "--quiet",
+          "--eval",
+          "db.runCommand({ping:1}).ok",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  mongodb-rs0-0:
+    <<: *mongo-image
+    profiles: ["rs"]
+    command: ["mongod", "--replSet", "rs0", "--port", "27018", "--bind_ip_all", "--oplogSize", "128"]
+    ports:
+      - "27018:27018"
+      - "27019:27019"
+      - "27020:27020"
+    volumes:
+      - mongodb-rs0-0-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "db.runCommand({ping:1}).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  mongodb-rs0-1:
+    <<: *mongo-image
+    profiles: ["rs"]
+    network_mode: "service:mongodb-rs0-0"
+    depends_on:
+      - mongodb-rs0-0
+    command: ["mongod", "--replSet", "rs0", "--port", "27019", "--bind_ip_all", "--oplogSize", "128"]
+    volumes:
+      - mongodb-rs0-1-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27019", "--quiet", "--eval", "db.runCommand({ping:1}).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  mongodb-rs0-2:
+    <<: *mongo-image
+    profiles: ["rs"]
+    network_mode: "service:mongodb-rs0-0"
+    depends_on:
+      - mongodb-rs0-0
+    command: ["mongod", "--replSet", "rs0", "--port", "27020", "--bind_ip_all", "--oplogSize", "128"]
+    volumes:
+      - mongodb-rs0-2-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27020", "--quiet", "--eval", "db.runCommand({ping:1}).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  mongodb-rs0-init:
+    <<: *mongo-image
+    profiles: ["rs"]
+    restart: "no"
+    network_mode: "service:mongodb-rs0-0"
+    depends_on:
+      mongodb-rs0-0:
+        condition: service_healthy
+      mongodb-rs0-1:
+        condition: service_healthy
+      mongodb-rs0-2:
+        condition: service_healthy
+    entrypoint: ["mongosh", "mongodb://localhost:27018/admin", "--quiet", "--eval"]
+    command:
+      - |
+        let initialized = false;
+        try {
+          const st = rs.status();
+          if (st.ok === 1) {
+            initialized = true;
+            print("Replica set rs0 already initialized");
+          }
+        } catch (_) {}
+        if (!initialized) {
+          print("Initiating replica set rs0...");
+          const res = rs.initiate({
+            _id: "rs0",
+            members: [
+              { _id: 0, host: "localhost:27018" },
+              { _id: 1, host: "localhost:27019" },
+              { _id: 2, host: "localhost:27020" }
+            ]
+          });
+          if (res.ok !== 1 && res.codeName !== "AlreadyInitialized") {
+            printjson(res);
+            quit(1);
+          }
+        }
+        const deadline = Date.now() + 60000;
+        while (Date.now() < deadline) {
+          try {
+            const status = rs.status();
+            const primary = status.members.find((m) => m.stateStr === "PRIMARY");
+            const secondaries = status.members.filter((m) => m.stateStr === "SECONDARY");
+            if (primary && secondaries.length === 2) {
+              print("Replica set rs0 ready: PRIMARY=" + primary.name + ", SECONDARIES=" + secondaries.map((m) => m.name).join(","));
+              quit(0);
+            }
+          } catch (_) {}
+          sleep(500);
+        }
+        print("Timed out waiting for replica set rs0 to elect a PRIMARY with 2 SECONDARIES");
+        quit(1);
+
+volumes:
+  mongodb-data:
+  mongodb-auth-data:
+  mongodb-rs0-0-data:
+  mongodb-rs0-1-data:
+  mongodb-rs0-2-data:

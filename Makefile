@@ -53,4 +53,15 @@ lint:
 
 check: app xref dialyzer lint
 
-.PHONY: all deps app clean docs clean-docs tests eunit ct test-unit test-integration dialyzer xref lint check report-rebar3-version
+# Local MongoDB containers.
+compose-up:
+	docker compose up -d --wait
+
+compose-up-rs:
+	docker compose --profile rs up -d --wait mongodb mongodb-auth mongodb-rs0-0 mongodb-rs0-1 mongodb-rs0-2
+	docker compose --profile rs run --rm mongodb-rs0-init
+
+compose-down:
+	docker compose --profile rs down -v
+
+.PHONY: all deps app clean docs clean-docs tests eunit ct test-unit test-integration dialyzer xref lint check report-rebar3-version compose-up compose-up-rs compose-down
