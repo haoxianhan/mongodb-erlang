@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version-controlled `rebar.lock` for reproducible dependency resolution.
 - Standard OTP/Hex application metadata (`licenses`, `maintainers`, `links`) in `src/mongodb.app.src`.
 - Tag-driven SemVer release workflow (`.github/workflows/release.yml`) with version verification, changelog validation, GitHub Release creation, and GitHub Pages publishing for stable releases.
+- Open-source community governance documentation (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), GitHub Issue and Pull Request templates, and Dependabot configuration (`.github/dependabot.yml`).
 
 ### Changed
 
