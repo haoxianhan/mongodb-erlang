@@ -14,13 +14,16 @@ clean:
 	rm -f erl_crash.dump
 
 docs: clean-docs
-	rebar3 edoc
+	rebar3 ex_doc
 
 clean-docs:
-	rm -f doc/*.css
 	rm -f doc/*.html
-	rm -f doc/*.png
-	rm -f doc/edoc-info
+	rm -f doc/*.epub
+	rm -f doc/.build
+	rm -f doc/.build.epub
+	rm -f doc/search_data-*.js
+	rm -rf doc/dist
+	rm -rf doc/assets
 
 # Tests.
 tests: report-rebar3-version clean app eunit ct
