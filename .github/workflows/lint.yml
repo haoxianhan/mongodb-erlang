@@ -1,0 +1,63 @@
+name: Lint & Static Analysis
+
+on:
+  push:
+    branches:
+      - master
+      - v4
+  pull_request:
+    branches:
+      - master
+      - v4
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  erlang-lint:
+    name: erlang-lint (OTP 29)
+    runs-on: ubuntu-24.04
+    container:
+      image: erlang:29.2.1.0@sha256:21ba1edeafb3266afd5e0f95c30bcb41823e9767e8cf78053a7d1efb778baa90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache rebar3
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/rebar3
+          key: ${{ runner.os }}-rebar3-lint-otp-29-${{ hashFiles('rebar.lock', 'rebar.config') }}
+          restore-keys: |
+            ${{ runner.os }}-rebar3-lint-otp-29-
+      - name: Run xref
+        run: rebar3 xref
+      - name: Run Elvis lint
+        run: rebar3 lint
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run shellcheck
+        run: shellcheck scripts/*.sh
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install and run actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          ARCHIVE="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ARCHIVE}" -o "/tmp/${ARCHIVE}"
+          echo "${ACTIONLINT_SHA256}  /tmp/${ARCHIVE}" | sha256sum -c -
+          tar -xzf "/tmp/${ARCHIVE}" -C /tmp actionlint
+          /tmp/actionlint -shellcheck="$(command -v shellcheck)" .github/workflows/*.yml
