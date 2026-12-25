@@ -34,8 +34,16 @@ ct: app
 report-rebar3-version:
 	rebar3 version
 
-# Dialyzer.
+# Static analysis and linting.
 dialyzer:
 	rebar3 dialyzer
 
-.PHONY: all deps app clean docs clean-docs tests eunit ct dialyzer report-rebar3-version
+xref:
+	rebar3 xref
+
+lint:
+	rebar3 lint
+
+check: app xref dialyzer lint
+
+.PHONY: all deps app clean docs clean-docs tests eunit ct dialyzer xref lint check report-rebar3-version

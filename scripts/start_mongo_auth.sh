@@ -23,7 +23,7 @@ for i in {1..30}; do
     echo "MongoDB is ready"
     break
   fi
-  if [ $i -eq 30 ]; then
+  if [ "$i" -eq 30 ]; then
     echo "MongoDB failed to start"
     cat /tmp/mongodb-auth.log
     exit 1
