@@ -1,24 +1,20 @@
-PROJECT = mongodb
-
-DIALYZER = dialyzer
-
 all: app
 
 # Application.
 
 deps:
-	./rebar3 get-deps
+	rebar3 get-deps
 
 app: deps
-	./rebar3 compile
+	rebar3 compile
 
 clean:
-	./rebar3 clean
+	rebar3 clean
 	rm -f test/*.beam
 	rm -f erl_crash.dump
 
 docs: clean-docs
-	./rebar3 doc skip_deps=true
+	rebar3 edoc
 
 clean-docs:
 	rm -f doc/*.css
@@ -30,26 +26,16 @@ clean-docs:
 tests: report-rebar3-version clean app eunit ct
 
 eunit:
-	./rebar3 eunit skip_deps=true
+	rebar3 eunit
 
 ct: app
-	./rebar3 ct skip_deps=true
+	rebar3 ct
 
 report-rebar3-version:
-	./rebar3 version
+	rebar3 version
 
 # Dialyzer.
-.$(PROJECT).plt: 
-	@$(DIALYZER) --build_plt --output_plt .$(PROJECT).plt -r _build/default/lib/ \
-		--apps erts kernel stdlib sasl inets crypto public_key ssl mnesia syntax_tools asn1
+dialyzer:
+	rebar3 dialyzer
 
-clean-plt: 
-	rm -f .$(PROJECT).plt
-
-build-plt: clean-plt .$(PROJECT).plt
-
-dialyzer: .$(PROJECT).plt
-	@$(DIALYZER) -I include -I _build/default/lib/ --src -r src --plt .$(PROJECT).plt --no_native \
-		-Werror_handling -Wrace_conditions -Wunmatched_returns --get_warnings
-
-.PHONY: deps clean-plt build-plt dialyzer report-rebar3-version
+.PHONY: all deps app clean docs clean-docs tests eunit ct dialyzer report-rebar3-version
