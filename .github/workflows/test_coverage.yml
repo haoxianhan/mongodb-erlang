@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - master
+      - v4
 
 jobs:
   test_coverage:
