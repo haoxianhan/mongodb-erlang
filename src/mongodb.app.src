@@ -3,6 +3,6 @@
   {description, "Client interface to MongoDB, also known as the driver. See www.mongodb.org"},
   {vsn, "4.0.0-dev"},
   {registered, []},
-  {applications, [kernel, stdlib, bson, crypto, poolboy, pbkdf2]},
+  {applications, [kernel, stdlib, bson, crypto, poolboy]},
   {mod, {mongo_app, []}}
 ]}.
