@@ -35,7 +35,7 @@ prop_keepalive_nodelay_enabled(Config) ->
   Property = ?FORALL(Timeout, range(1000, 30000),
     begin
       try
-        {ok, Conn} = mc_worker_api:connect([{database, Database}, {timeout, Timeout}]),
+        {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}, {timeout, Timeout}])),
 
         %% Extract socket from mc_worker gen_server state
         WorkerState = sys:get_state(Conn),
@@ -65,7 +65,7 @@ prop_existing_options_preserved(Config) ->
   Property = ?FORALL(Timeout, range(1000, 30000),
     begin
       try
-        {ok, Conn} = mc_worker_api:connect([{database, Database}, {timeout, Timeout}]),
+        {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}, {timeout, Timeout}])),
 
         %% Extract socket from mc_worker gen_server state
         WorkerState = sys:get_state(Conn),
@@ -92,8 +92,8 @@ prop_existing_options_preserved(Config) ->
 
 prop_ssl_user_option_override(_Config) ->
   %% Skip if SSL MongoDB is not available
-  try mc_worker_api:connect([{database, <<"test">>}, {ssl, true},
-                             {ssl_opts, [{verify, verify_none}]}]) of
+  try mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, <<"test">>}, {ssl, true},
+                             {ssl_opts, [{verify, verify_none}]}])) of
     {ok, TestConn} ->
       mc_worker_api:disconnect(TestConn),
       run_ssl_override_property();
@@ -111,9 +111,9 @@ run_ssl_override_property() ->
         SslOpts = [{verify, verify_none},
                    {keepalive, Keepalive},
                    {nodelay, Nodelay}],
-        {ok, Conn} = mc_worker_api:connect([{database, <<"test">>},
+        {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, <<"test">>},
                                             {ssl, true},
-                                            {ssl_opts, SslOpts}]),
+                                            {ssl_opts, SslOpts}])),
 
         %% Extract SSL socket from mc_worker gen_server state
         WorkerState = sys:get_state(Conn),
@@ -143,7 +143,7 @@ run_ssl_override_property() ->
 %%====================================================================
 unit_keepalive_concrete(Config) ->
   Database = ?config(database, Config),
-  {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
 
   %% Extract socket from mc_worker gen_server state
   WorkerState = sys:get_state(Conn),
@@ -163,7 +163,7 @@ unit_keepalive_concrete(Config) ->
 %% Validates: Requirements 1.1, 1.2, 5.1, 5.2
 unit_keepalive_ping(Config) ->
   Database = ?config(database, Config),
-  {ok, Conn} = mc_worker_api:connect([{database, Database}]),
+  {ok, Conn} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
 
   %% Execute ping command
   Result = mc_worker_api:command(Conn, bson:document([{ping, 1}])),

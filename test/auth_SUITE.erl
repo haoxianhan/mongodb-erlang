@@ -20,14 +20,16 @@ all() ->
 
 init_per_suite(Config) ->
   application:ensure_all_started(mongodb),
-  %% Check if auth MongoDB is running on port 27021
+  Host = mc_test_utils:mongo_auth_host(),
+  Port = mc_test_utils:mongo_auth_port(),
+  %% Check if auth MongoDB is running on configured host/port (default localhost:27021)
   %% Note: Port 27017 is used by single node, 27018-27020 by replica set cluster
-  case gen_tcp:connect("localhost", 27021, [], 1000) of
+  case gen_tcp:connect(Host, Port, [], 1000) of
     {ok, Socket} ->
       gen_tcp:close(Socket),
-      [{database, <<"test">>}, {auth_port, 27021} | Config];
+      [{database, <<"test">>}, {auth_host, Host}, {auth_port, Port} | Config];
     {error, _} ->
-      ct:pal("MongoDB with auth not running on port 27021. Start with: ./scripts/start_mongo_auth.sh"),
+      ct:pal("MongoDB with auth not running on ~s:~p. Start with: ./scripts/start_mongo_auth.sh", [Host, Port]),
       {skip, "MongoDB with authentication not available"}
   end.
 
@@ -47,6 +49,7 @@ end_per_testcase(_Case, _Config) ->
 %% Test that we can successfully connect with correct credentials
 test_successful_authentication(Config) ->
   Database = ?config(database, Config),
+  Host = ?config(auth_host, Config),
   Port = ?config(auth_port, Config),
   
   %% Connect with correct credentials
@@ -55,7 +58,7 @@ test_successful_authentication(Config) ->
     {auth_source, Database},
     {login, <<"testuser">>},
     {password, <<"testpass">>},
-    {host, "localhost"},
+    {host, Host},
     {port, Port}
   ]),
   
@@ -69,17 +72,22 @@ test_successful_authentication(Config) ->
 %% Test that authentication fails with wrong password
 test_failed_authentication_wrong_password(Config) ->
   Database = ?config(database, Config),
+  Host = ?config(auth_host, Config),
   Port = ?config(auth_port, Config),
   
   %% Try to connect with wrong password - should throw an exception
-  Result = (catch mc_worker_api:connect([
+  Result = try mc_worker_api:connect([
     {database, Database},
     {auth_source, Database},
     {login, <<"testuser">>},
     {password, <<"wrongpassword">>},
-    {host, "localhost"},
+    {host, Host},
     {port, Port}
-  ])),
+  ]) catch
+    error:Reason:Stack -> {'EXIT', {Reason, Stack}};
+    exit:Reason -> {'EXIT', Reason};
+    throw:Reason -> Reason
+  end,
   
   %% Should fail with authentication error
   ?assertMatch({'EXIT', {<<"Can't pass authentication">>, _}}, Result),
@@ -88,17 +96,22 @@ test_failed_authentication_wrong_password(Config) ->
 %% Test that authentication fails with wrong username
 test_failed_authentication_wrong_user(Config) ->
   Database = ?config(database, Config),
+  Host = ?config(auth_host, Config),
   Port = ?config(auth_port, Config),
   
   %% Try to connect with non-existent user - should throw an exception
-  Result = (catch mc_worker_api:connect([
+  Result = try mc_worker_api:connect([
     {database, Database},
     {auth_source, Database},
     {login, <<"wronguser">>},
     {password, <<"testpass">>},
-    {host, "localhost"},
+    {host, Host},
     {port, Port}
-  ])),
+  ]) catch
+    error:Reason:Stack -> {'EXIT', {Reason, Stack}};
+    exit:Reason -> {'EXIT', Reason};
+    throw:Reason -> Reason
+  end,
   
   %% Should fail with authentication error
   ?assertMatch({'EXIT', {<<"Can't pass authentication">>, _}}, Result),
@@ -107,6 +120,7 @@ test_failed_authentication_wrong_user(Config) ->
 %% Test that we can perform database operations with authentication
 test_operations_with_auth(Config) ->
   Database = ?config(database, Config),
+  Host = ?config(auth_host, Config),
   Port = ?config(auth_port, Config),
   
   %% Connect with correct credentials
@@ -115,7 +129,7 @@ test_operations_with_auth(Config) ->
     {auth_source, Database},
     {login, <<"testuser">>},
     {password, <<"testpass">>},
-    {host, "localhost"},
+    {host, Host},
     {port, Port}
   ]),
   
@@ -144,12 +158,13 @@ test_operations_with_auth(Config) ->
 %% Test that connection without auth fails when auth is required
 test_connection_without_auth_fails(Config) ->
   Database = ?config(database, Config),
+  Host = ?config(auth_host, Config),
   Port = ?config(auth_port, Config),
   
   %% Try to connect without credentials
   {ok, Conn} = mc_worker_api:connect([
     {database, Database},
-    {host, "localhost"},
+    {host, Host},
     {port, Port}
   ]),
   
@@ -157,7 +172,11 @@ test_connection_without_auth_fails(Config) ->
   %% Try to insert a document which requires authentication
   Collection = <<"auth_test_no_auth">>,
   Doc = #{<<"test">> => <<"value">>},
-  Result = (catch mc_worker_api:insert(Conn, Collection, Doc)),
+  Result = try mc_worker_api:insert(Conn, Collection, Doc) catch
+    error:Reason:Stack -> {'EXIT', {Reason, Stack}};
+    exit:Reason -> {'EXIT', Reason};
+    throw:Reason -> Reason
+  end,
   
   %% Should fail with unauthorized error
   ?assertMatch({'EXIT', {unauthorized, _}}, Result),
