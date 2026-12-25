@@ -1,3 +1,5 @@
+> **Archival Notice:** This is the original June 2011 design note for `mongodb-erlang`, preserved here for historical reference only. The current driver architecture (OTP 27–29, `OP_MSG`, `mc_worker_api`, `mongoc` / `mongo_api`, `SCRAM-SHA-1`, and `rebar3_ex_doc`) is documented in [doc/architecture.md](../architecture.md).
+
 # Design of the Erlang MongoDB driver
 #### By Tony Hannan, June 2011
 

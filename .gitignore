@@ -10,3 +10,12 @@ _build
 *.log
 *.crashdump
 *.plt
+
+# Generated ExDoc artifacts (preserve tracked doc/*.md and doc/archive/)
+doc/*.html
+doc/*.epub
+doc/.build
+doc/.build.epub
+doc/dist/
+doc/assets/
+doc/search_data-*.js
