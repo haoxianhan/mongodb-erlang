@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unified `docker-compose.yml` providing standalone, authenticated, and 3-node `rs0` replica set (`--profile rs`) MongoDB containers with `make compose-up`, `make compose-up-rs`, and `make compose-down`.
 - Split Common Test specifications (`test/unit.spec` and `test/integration.spec`) with dedicated `make test-unit` and `make test-integration` targets and separate CI jobs.
 - Configurable MongoDB connection environment variables (`MONGO_HOST`, `MONGO_PORT`, `MONGO_AUTH_HOST`, `MONGO_AUTH_PORT`, `MONGO_AUTH_USER`, `MONGO_AUTH_PASSWORD`) for test suites.
-- Modern API documentation powered by `rebar3_ex_doc` and automated GitHub Pages deployment (`.github/workflows/docs.yml`), plus an architecture guide (`doc/architecture.md`).
+- Modern API documentation powered by `rebar3_ex_doc` (`.github/workflows/docs.yml`), plus an architecture guide (`doc/architecture.md`).
 - Version-controlled `rebar.lock` for reproducible dependency resolution.
 - Standard OTP/Hex application metadata (`licenses`, `maintainers`, `links`) in `src/mongodb.app.src`.
 - Tag-driven SemVer release workflow (`.github/workflows/release.yml`) with version verification, changelog validation, GitHub Release creation, and GitHub Pages publishing for stable releases.
