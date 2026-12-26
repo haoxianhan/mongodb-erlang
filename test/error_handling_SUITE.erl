@@ -128,28 +128,20 @@ test_malformed_query_handling(Config) ->
   mc_worker_api:disconnect(Conn),
   ok.
 
-%% Test network timeout handling
-test_network_timeout_handling(Config) ->
-  Database = ?config(database, Config),
-  
-  %% Connect with very short timeout
-  Result = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([
-    {database, Database},
-    {connect_timeout_ms, 1}  % 1ms timeout - very aggressive
-  ])),
-  
-  %% Should either connect (if fast enough) or timeout gracefully
-  case Result of
-    {ok, Conn} ->
-      %% Connection succeeded despite short timeout
-      mc_worker_api:disconnect(Conn),
-      ok;
-    {error, _Reason} ->
-      %% Timeout occurred, handled gracefully
-      ok
-  end,
-  
-  ok.
+test_network_timeout_handling(_Config) ->
+  ct:timetrap({seconds, 5}),
+  Host = {127, 0, 0, 1},
+  %% TCP completes in the listen queue, but no peer answers the TLS handshake.
+  {ok, Listener} = gen_tcp:listen(0, [{ip, Host}, {active, false}]),
+  try
+    {ok, Port} = inet:port(Listener),
+    ?assertEqual({error, timeout}, mc_worker_logic:connect([
+      {host, Host}, {port, Port}, {ssl, true},
+      {ssl_opts, [{verify, verify_none}]}, {timeout, 200}
+    ]))
+  after
+    gen_tcp:close(Listener)
+  end.
 
 %% Test authentication failure handling
 test_authentication_failure(_Config) ->
