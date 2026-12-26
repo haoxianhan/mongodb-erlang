@@ -301,7 +301,7 @@ find_one(true, Connection, Coll, Selector, Projector, Skip, ReadPref, Db) ->
       projector = Projector,
       skip = Skip
     });
-find_one(false, Connection, Coll, Selector, Projector, Skip, ReadPref, _Db) ->
+find_one(false, Connection, Coll, Selector, Projector, Skip, ReadPref, Db) ->
   CommandDoc = [
     {<<"find">>, Coll},
     {<<"$readPreference">>, ReadPref},
@@ -314,6 +314,7 @@ find_one(false, Connection, Coll, Selector, Projector, Skip, ReadPref, _Db) ->
   ],
   mc_connection_man:op_msg_read_one(Connection,
     #'op_msg_command'{
+      database = Db,
       command_doc = CommandDoc
     }).
 
@@ -412,7 +413,7 @@ find(Connection, Query) when is_record(Query, query) ->
 fixed_query(true, Query) ->
   Query;
 fixed_query(false, Query) ->
-  #'query'{collection = Coll,
+  #'query'{database = Database, collection = Coll,
     skip = Skip,
     selector = Selector,
     batchsize = BatchSize,
@@ -434,7 +435,7 @@ fixed_query(false, Query) ->
   ] ++ SortField
     ++ BatchSizeField
     ++ SingleBatchField,
-  #op_msg_command{command_doc = CommandDoc}.
+  #op_msg_command{database = Database, command_doc = CommandDoc}.
 
 batch_size(true, _BatchSize) -> [];
 batch_size(false, BatchSize) -> [{<<"batchSize">>, BatchSize}].
@@ -576,3 +577,12 @@ assign_id(Doc) ->
     {} -> bson:update(<<"_id">>, mongo_id_server:object_id(), Doc);
     _Value -> Doc
   end.
+
+-ifdef(TEST).
+-include_lib("eunit/include/eunit.hrl").
+
+explicit_database_test() ->
+  Query = #query{database = <<"other">>, collection = <<"items">>, selector = #{}, projector = #{}, batchsize = 2},
+  ?assertMatch(#op_msg_command{database = <<"other">>, command_doc = [{<<"find">>, <<"items">>} | _]},
+    fixed_query(false, Query)).
+-endif.
