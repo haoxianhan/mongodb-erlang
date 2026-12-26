@@ -32,7 +32,7 @@
 -dialyzer({no_match, handle_call/3}).
 
 -record(state, {
-  connection :: mc_worker:connection(),
+  connection :: mc_worker_api:connection(),
   collection :: atom(),
   cursor :: integer(),
   batchsize :: integer(),

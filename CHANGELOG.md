@@ -16,11 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Containerized CI matrix covering Erlang/OTP 27, 28, and 29 against MongoDB 7.0 and 8.0, plus MongoDB 8.2+ pre-auth `buildInfo` and `OP_MSG` `authSource` regression checks.
-- Static analysis and lint gates: `rebar3 xref`, `rebar3_lint` (`elvis.config`), `.editorconfig`, `shellcheck`, and `actionlint` (`.github/workflows/lint.yml`, `make check`).
+- Static analysis and lint gates: `rebar3 xref`, `rebar3_lint` (`elvis.config`), `.editorconfig`, and `actionlint` (`.github/workflows/lint.yml`, `make check`).
 - Unified `docker-compose.yml` providing standalone, authenticated, and 3-node `rs0` replica set (`--profile rs`) MongoDB containers with `make compose-up`, `make compose-up-rs`, and `make compose-down`.
 - Split Common Test specifications (`test/unit.spec` and `test/integration.spec`) with dedicated `make test-unit` and `make test-integration` targets and separate CI jobs.
 - Configurable MongoDB connection environment variables (`MONGO_HOST`, `MONGO_PORT`, `MONGO_AUTH_HOST`, `MONGO_AUTH_PORT`, `MONGO_AUTH_USER`, `MONGO_AUTH_PASSWORD`) for test suites.
-- Modern API documentation powered by `rebar3_ex_doc` and automated GitHub Pages deployment (`.github/workflows/docs.yml`), plus an architecture guide (`doc/architecture.md`).
+- Modern API documentation powered by `rebar3_ex_doc` (`.github/workflows/docs.yml`), plus an architecture guide (`doc/architecture.md`).
 - Version-controlled `rebar.lock` for reproducible dependency resolution.
 - Standard OTP/Hex application metadata (`licenses`, `maintainers`, `links`) in `src/mongodb.app.src`.
 - Tag-driven SemVer release workflow (`.github/workflows/release.yml`) with version verification, changelog validation, GitHub Release creation, and GitHub Pages publishing for stable releases.
@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- Removed bundled `./rebar3`, `enot_config.json`, `docker-compose-auth.yml`, `scripts/install_mongo_debian.sh`, `doc/gen_docs`, `doc/clear_docs`, `.github/workflows/test_coverage.yml`, and `.github/workflows/version-bump.yml`.
+- Removed bundled `./rebar3`, `enot_config.json`, `docker-compose-auth.yml`, `scripts/install_mongo_debian.sh`, `scripts/start_mongo_*.sh`, `doc/gen_docs`, `doc/clear_docs`, `.github/workflows/test_coverage.yml`, and `.github/workflows/version-bump.yml`.
 
 ## [3.6.11] - 2026-12-23
 

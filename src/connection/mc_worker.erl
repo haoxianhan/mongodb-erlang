@@ -19,6 +19,9 @@
   code_change/3]).
 
 -dialyzer({no_fail_call, get_op_msg_write_concern/1}).
+%% init/1 is started via proc_lib:start_link/3 and hands off to gen_server:enter_loop/3,
+%% so it returns ok via proc_lib:init_ack/1 rather than a standard gen_server init/1 tuple.
+-dialyzer({no_behaviours, init/1}).
 
 -record(state, {
   socket :: gen_tcp:socket() | ssl:sslsocket(),
