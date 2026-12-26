@@ -74,7 +74,7 @@ make clean-docs
 
 - **Conventional Commits**: Use Conventional Commit prefixes for commit messages and PR titles (for example `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`).
 - **Focused diffs**: Keep pull requests scoped to one logical change. Avoid unrelated reformatting or drive-by edits outside your change area.
-- **Formatting & lint**: Follow `.editorconfig` and `elvis.config`. All changes must pass `make check` with zero warnings (`fail_on_warning` is enabled).
+- **Formatting & lint**: Follow `.editorconfig` and `elvis.config`. All changes must pass `make check` with zero warnings (`warnings_as_errors` is enabled).
 - **Testing expectations**:
   - Add or update unit tests (`eunit` / `test/unit.spec`) for pure logic, protocol encoding/decoding, and state transitions.
   - Add or update integration tests (`test/integration.spec`) for changes affecting MongoDB wire behavior, authentication, cursors, or topology handling.
