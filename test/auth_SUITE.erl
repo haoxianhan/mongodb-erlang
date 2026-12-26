@@ -29,7 +29,7 @@ init_per_suite(Config) ->
       gen_tcp:close(Socket),
       [{database, <<"test">>}, {auth_host, Host}, {auth_port, Port} | Config];
     {error, _} ->
-      ct:pal("MongoDB with auth not running on ~s:~p. Start with: ./scripts/start_mongo_auth.sh", [Host, Port]),
+      ct:pal("MongoDB with auth not running on ~s:~p. Start with: make compose-up", [Host, Port]),
       {skip, "MongoDB with authentication not available"}
   end.
 
