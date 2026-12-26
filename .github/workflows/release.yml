@@ -172,6 +172,7 @@ jobs:
     runs-on: ubuntu-24.04
     concurrency:
       group: pages
+      queue: max
       cancel-in-progress: false
     permissions:
       pages: write
