@@ -21,7 +21,8 @@
 
 all() ->
   [
-    use_different_dbs_on_one_connection
+    use_different_dbs_on_one_connection,
+    explicit_cursor_database
   ].
 
 init_per_suite(Config) ->
@@ -96,3 +97,41 @@ use_different_dbs_on_one_connection(Config) ->
   ?assertEqual(NationalTeams, NationalTeamsFound3),
 
   Config.
+
+explicit_cursor_database(Config) ->
+  Conn = ?config(connection, Config),
+  Coll = <<(?config(collection, Config))/binary, ".events">>,
+  Default = ?config(database, Config),
+  Other = <<"other_test">>,
+  try
+    lists:foreach(fun(DB) ->
+      Docs = [#{<<"marker">> => DB, <<"_id">> => N} || N <- lists:seq(1, 10)],
+      {true, #{<<"n">> := 10}} = mc_worker_api:command(DB, Conn, {<<"insert">>, Coll, <<"documents">>, Docs})
+    end, [Default, Other]),
+    #{<<"marker">> := Default} = mc_worker_api:find_one(Conn, Coll, #{}),
+    #{<<"marker">> := Other} = mc_worker_api:find_one(Conn, Coll, #{}, #{}, Other),
+    {ok, Cursor} = mc_worker_api:find(Conn, Coll, #{}, #{batchsize => 2}, Other),
+    check_batches_and_close(Conn, Cursor, Other, Coll),
+    {ok, Implicit} = mc_worker_api:find(Conn, Coll, #{}, #{batchsize => 2}),
+    ok = mc_worker_api:database(Conn, Other),
+    check_batches_and_close(Conn, Implicit, Default, Coll)
+  after
+    mc_worker_api:database(Conn, Default),
+    [mc_worker_api:command(DB, Conn, {<<"drop">>, Coll}) || DB <- [Default, Other]]
+  end.
+
+check_batches_and_close(Conn, Cursor, DB, Coll) ->
+  lists:foreach(fun(_) ->
+    [#{<<"marker">> := DB}, #{<<"marker">> := DB}] = mc_cursor:next_batch(Cursor)
+  end, lists:seq(1, 3)),
+  %% Capture the live server cursor ID before the asynchronous close.
+  {state, _, _, Id, _, _, _, _} = sys:get_state(Cursor),
+  ?assertNotEqual(0, Id),
+  Ref = monitor(process, Cursor),
+  ok = mc_cursor:close(Cursor),
+  receive
+    {'DOWN', Ref, process, Cursor, normal} -> ok
+  after 5000 -> ct:fail(cursor_close_timeout)
+  end,
+  {true, #{<<"cursorsNotFound">> := [Id]}} =
+    mc_worker_api:command(DB, Conn, {<<"killCursors">>, Coll, <<"cursors">>, [Id]}).

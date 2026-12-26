@@ -75,6 +75,8 @@ init(Options) ->
       proc_lib:init_ack(Error)
   end.
 
+handle_call(get_database, _, State = #state{conn_state = CS}) ->
+  {reply, CS#conn_state.database, State};
 handle_call(NewState, _, State = #state{conn_state = OldState}) when is_record(NewState, conn_state) ->  % update state, return old
   {reply, {ok, OldState}, State#state{conn_state = NewState}};
 handle_call(CMD = #ensure_index{collection = Coll, index_spec = IndexSpec}, _, State) -> % ensure index request with insert request

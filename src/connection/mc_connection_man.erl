@@ -34,8 +34,13 @@
 read(Connection, Request) -> read(Connection, Request, undefined).
 
 -spec read(pid() | atom(), query() | op_msg_command(), undefined | mc_worker_api:batchsize()) -> [] | {ok, pid()}.
-read(Connection, Request = #'query'{collection = Collection, batchsize = BatchSize, database = DB}, CmdBatchSize) ->
-  read(Connection, Request, Collection, select_batchsize(CmdBatchSize, BatchSize), DB);
+read(Connection, Request = #query{collection = Collection, batchsize = BatchSize, database = DB}, CmdBatchSize) ->
+  %% OP_REPLY has no namespace. Pin the default before sending the legacy query.
+  Database = case DB of
+    undefined -> gen_server:call(Connection, get_database, mc_utils:get_timeout());
+    _ -> DB
+  end,
+  read(Connection, Request#query{database = Database}, Collection, select_batchsize(CmdBatchSize, BatchSize), Database);
 read(Connection, Request = #'op_msg_command'{database = DB, command_doc = ([{_, Collection} | _ ] = Fields)},
     _CmdBatchSize)  ->
   BatchSize = case lists:keyfind(<<"batchSize">>, 1, Fields) of
@@ -45,14 +50,22 @@ read(Connection, Request = #'op_msg_command'{database = DB, command_doc = ([{_, 
   read(Connection, Request, Collection, BatchSize, DB).
 
 read(Connection, Request, Collection, BatchSize, DB) ->
-  case request_worker(Connection, Request) of
+  Response = gen_server:call(Connection, Request, mc_utils:get_timeout()),
+  case reply(Response) of
     {_, []} ->
       [];
     {Cursor, Batch} ->
-      mc_cursor:start_link(Connection, Collection, Cursor, BatchSize, Batch, DB);
+      {CursorDB, CursorCollection} = cursor_namespace(Response, DB, Collection),
+      mc_cursor:start_link(Connection, CursorCollection, Cursor, BatchSize, Batch, CursorDB);
     X ->
       erlang:error({error_unexpected_response, X})
   end.
+
+cursor_namespace(#op_msg_response{response_doc = #{<<"cursor">> := #{<<"ns">> := NS}}}, _, _) ->
+  [DB, Collection] = binary:split(NS, <<".">>),
+  {DB, Collection};
+cursor_namespace(_, DB, Collection) ->
+  {DB, Collection}.
 
 -spec read_one(pid() | atom(), request()) -> undefined | map().
 read_one(Connection, Request) ->
