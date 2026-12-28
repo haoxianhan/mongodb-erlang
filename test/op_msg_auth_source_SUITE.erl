@@ -34,7 +34,6 @@ end_per_suite(_Config) ->
 
 auth_source_same_as_database_test(Config) ->
   Connection = connect(Config, <<"admin">>, <<"admin">>),
-  ?assertEqual(op_msg, mc_worker_pid_info:get_protocol_type(Connection)),
   {true, PingResult} = mc_worker_api:command(Connection, {<<"ping">>, 1}),
   ?assertEqual(1.0, maps:get(<<"ok">>, PingResult)),
   mc_worker_api:disconnect(Connection),
@@ -42,7 +41,6 @@ auth_source_same_as_database_test(Config) ->
 
 auth_source_differs_from_database_test(Config) ->
   Connection = connect(Config, <<"test">>, <<"admin">>),
-  ?assertEqual(op_msg, mc_worker_pid_info:get_protocol_type(Connection)),
   {true, PingResult} = mc_worker_api:command(Connection, {<<"ping">>, 1}),
   ?assertEqual(1.0, maps:get(<<"ok">>, PingResult)),
   mc_worker_api:disconnect(Connection),
@@ -59,8 +57,7 @@ connect(Config, Database, AuthSource) ->
     {login, User},
     {password, Password},
     {host, Host},
-    {port, Port},
-    {use_legacy_protocol, false}
+    {port, Port}
   ]),
   Connection.
 

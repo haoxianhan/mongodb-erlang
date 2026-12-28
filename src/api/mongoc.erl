@@ -181,45 +181,38 @@ extract_read_preference(Selector) when is_tuple(Selector) ->
 
 %% @private
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := primary}) ->
-  Q#'query'{selector = S, slaveok = false, sok_overriden = true};
+  Q#'query'{selector = S, slaveok = false};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := primaryPreferred, tags := []}) ->
-  Q#'query'{selector = S, slaveok = true, sok_overriden = true};
+  Q#'query'{selector = S, slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := primaryPreferred, tags := Tags}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"primaryPreferred">>, <<"tags">> => bson:document(Tags)}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := secondary, tags := []}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"secondary">>}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := secondary, tags := Tags}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"secondary">>, <<"tags">> => bson:document(Tags)}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := secondaryPreferred, tags := []}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"secondaryPreferred">>}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := secondaryPreferred, tags := Tags}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"secondaryPreferred">>, <<"tags">> => bson:document(Tags)}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := nearest, tags := []}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"nearest">>}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := nearest, tags := Tags}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"nearest">>, tags => bson:document(Tags)}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(_, Q, #{mode := primary}) ->
-  Q#'query'{slaveok = false, sok_overriden = true};
+  Q#'query'{slaveok = false};
 mongos_query_transform(_, Q, _) ->
-  Q#'query'{slaveok = true, sok_overriden = true}.
+  Q#'query'{slaveok = true}.

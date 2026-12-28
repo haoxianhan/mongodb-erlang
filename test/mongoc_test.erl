@@ -26,8 +26,7 @@ deprecated_find_transformation_test() ->
     projector = #{<<"_id">> => true},
     skip = 17,
     batchsize = 9,
-    slaveok = true,
-    sok_overriden = true
+    slaveok = true
   },
 
   ?assertEqual(ExpectedQuery, Query).
@@ -46,8 +45,7 @@ deprecated_count_transformation_test() ->
       <<"$readPreference">>, #{mode => <<"secondaryPreferred">>}
     },
     projector = #{},
-    slaveok = true,
-    sok_overriden = true
+    slaveok = true
   },
 
   ?assertEqual(ExpectedQuery, Query).

@@ -114,8 +114,7 @@ with_loopback_worker(Fun) ->
       {ok, Worker} = mc_worker:start_link([
         {host, "127.0.0.1"},
         {port, Port},
-        {database, <<"test">>},
-        {use_legacy_protocol, false}
+        {database, <<"test">>}
       ]),
       MRef = erlang:monitor(process, Worker),
       try

@@ -9,7 +9,6 @@
 all() ->
   [
     ensure_index_test,
-    per_connection_protocol_type_test,
     count_test,
     find_one_test,
     find_test,
@@ -84,40 +83,6 @@ ensure_index_test(Config) ->
     <<"name">>, <<"z_first_1_a_last_1">>
   }),
   Config.
-
-%% regardless of application env, we can set the protocol type per connection
-per_connection_protocol_type_test(Config) ->
-  {ok, MCWorkerConnection0} =
-    mc_worker:start_link(mc_test_utils:mongo_connect_opts([
-      {database, ?config(database, Config)}
-      , {w_mode, safe}
-      , {use_legacy_protocol, true}
-    ])),
-  ?assert(mc_utils:use_legacy_protocol(MCWorkerConnection0)),
-  MRef0 = monitor(process, MCWorkerConnection0),
-  mc_worker:disconnect(MCWorkerConnection0),
-  receive
-    {'DOWN', MRef0, process, MCWorkerConnection0, _} ->
-      ok
-  after
-    1_000 -> ct:fail("worker didn't halt")
-  end,
-  {ok, MCWorkerConnection1} =
-    mc_worker:start_link(mc_test_utils:mongo_connect_opts([
-      {database, ?config(database, Config)}
-      , {w_mode, safe}
-      , {use_legacy_protocol, false}
-    ])),
-  ?assertNot(mc_utils:use_legacy_protocol(MCWorkerConnection1)),
-  MRef1 = monitor(process, MCWorkerConnection1),
-  mc_worker:disconnect(MCWorkerConnection1),
-  receive
-    {'DOWN', MRef1, process, MCWorkerConnection1, _} ->
-      ok
-  after
-    1_000 -> ct:fail("worker didn't halt")
-  end,
-  ok.
 
 count_test(Config) ->
   Collection = ?config(collection, Config),

@@ -16,44 +16,10 @@
 -endif.
 
 -define(RANDOM_LENGTH, 24).
--define(AUTH_CMD(Login, Nonce, Password),
-  {
-    <<"authenticate">>, 1,
-    <<"user">>, Login,
-    <<"nonce">>, Nonce,
-    <<"key">>, mc_utils:pw_key(Nonce, Login, Password)
-  }).
-
 %% API
 -export([auth/5]).
 
-%% Authorize on database synchronously.
-%% Keep the version-based argument form for external callers while
-%% allowing internal call sites to pass the resolved auth mode directly.
--spec auth(pid(), modern | legacy | number(), database(), binary() | undefined, binary() | undefined) -> boolean().
-auth(Connection, modern, Database, Login, Password) ->
-  scram_sha_1_auth(Connection, Database, Login, Password);
-auth(Connection, legacy, Database, Login, Password) ->
-  mongodb_cr_auth(Connection, Database, Login, Password);
-auth(Connection, Version, Database, Login, Password) when is_number(Version), Version > 2.7 ->
-  scram_sha_1_auth(Connection, Database, Login, Password);
-auth(Connection, _, Database, Login, Password) ->
-  mongodb_cr_auth(Connection, Database, Login, Password).
-
-
-%% @private
--spec mongodb_cr_auth(pid(), binary(), binary(), binary()) -> boolean() | no_return().
-mongodb_cr_auth(Connection, Database, Login, Password) ->
-  {true, Res} = mc_connection_man:database_command(Connection, Database, {<<"getnonce">>, 1}),
-  Nonce = maps:get(<<"nonce">>, Res),
-  case mc_connection_man:database_command(Connection, Database, ?AUTH_CMD(Login, Nonce, Password)) of
-    {true, _} -> true;
-    {false, Reason} -> erlang:error(Reason)
-  end.
-
-%% @private
--spec scram_sha_1_auth(pid(), database(), binary(), binary()) -> boolean().
-scram_sha_1_auth(Connection, Database, Login, Password) ->
+auth(Connection, scram_sha_1, Database, Login, Password) ->
   try
     scram_first_step(Connection, Database, Login, Password)
   catch

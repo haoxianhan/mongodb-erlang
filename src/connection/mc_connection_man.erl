@@ -12,16 +12,16 @@
 -include("mongo_types.hrl").
 -include("mongo_protocol.hrl").
 
--dialyzer({no_fail_call, query_to_op_msg_cmd/2}).
+-dialyzer({no_fail_call, query_to_op_msg_cmd/1}).
 
 -define(NOT_MASTER_ERROR, 13435).
 -define(UNAUTHORIZED_ERROR(C), C =:= 13; C =:= 10057; C =:= 16550).
 
 %% API
 -export([request_worker/2, process_reply/2]).
--export([read/2, read/3, read_one/2]).
+-export([read/2, read/3]).
 -export([op_msg/2, op_msg_read_one/2, op_msg_raw_result/2]).
--export([command/2, command/3, database_command/3, database_command/4, request_raw_no_parse/4]).
+-export([command/2, command/3, database_command/3, database_command/4]).
 
 %% Exported for testing
 -ifdef(TEST).
@@ -30,17 +30,10 @@
 
 
 
--spec read(pid() | atom(), query()) -> [] | {ok, pid()}.
+-spec read(pid() | atom(), op_msg_command()) -> [] | {ok, pid()}.
 read(Connection, Request) -> read(Connection, Request, undefined).
 
--spec read(pid() | atom(), query() | op_msg_command(), undefined | mc_worker_api:batchsize()) -> [] | {ok, pid()}.
-read(Connection, Request = #query{collection = Collection, batchsize = BatchSize, database = DB}, CmdBatchSize) ->
-  %% OP_REPLY has no namespace. Pin the default before sending the legacy query.
-  Database = case DB of
-    undefined -> gen_server:call(Connection, get_database, mc_utils:get_timeout());
-    _ -> DB
-  end,
-  read(Connection, Request#query{database = Database}, Collection, select_batchsize(CmdBatchSize, BatchSize), Database);
+-spec read(pid() | atom(), op_msg_command(), undefined | mc_worker_api:batchsize()) -> [] | {ok, pid()}.
 read(Connection, Request = #'op_msg_command'{database = DB, command_doc = ([{_, Collection} | _ ] = Fields)},
     _CmdBatchSize)  ->
   BatchSize = case lists:keyfind(<<"batchSize">>, 1, Fields) of
@@ -67,22 +60,14 @@ cursor_namespace(#op_msg_response{response_doc = #{<<"cursor">> := #{<<"ns">> :=
 cursor_namespace(_, DB, Collection) ->
   {DB, Collection}.
 
--spec read_one(pid() | atom(), request()) -> undefined | map().
-read_one(Connection, Request) ->
-  {0, Docs} = request_worker(Connection, Request#'query'{batchsize = -1}),
-  case Docs of
-    [] -> undefined;
-    [Doc | _] -> Doc
-  end.
-
 -spec command(pid(), mc_worker_api:selector()) -> {boolean(), map()}.
 command(Connection, Query = #query{selector = Cmd}) ->
-  QueryOrOpMsg = query_to_op_msg_cmd(mc_utils:use_legacy_protocol(Connection), Query),
+  OpMsg = query_to_op_msg_cmd(Query),
   case determine_cursor(Cmd) of
     false ->
-      legacy_command(mc_utils:use_legacy_protocol(Connection), Connection, QueryOrOpMsg);
+      {true, op_msg_raw_result(Connection, OpMsg)};
     BatchSize ->
-      case read(Connection, QueryOrOpMsg, BatchSize) of
+      case read(Connection, OpMsg, BatchSize) of
         [] -> [];
         {ok, Cursor} when is_pid(Cursor) ->
           {ok, Cursor}
@@ -95,16 +80,7 @@ command(Connection, Command) when not is_record(Command, query) ->
       selector = Command
     }).
 
-legacy_command(true, Connection, Query) ->
-  Doc = read_one(Connection, Query),
-  process_reply(Doc, Query);
-legacy_command(false, Connection, OpMsg) ->
-  {true, mc_connection_man:op_msg_raw_result(Connection, OpMsg)}.
-
--spec query_to_op_msg_cmd(boolean(), mc_worker_api:selector() ) -> query() | op_msg_command().
-query_to_op_msg_cmd(true, Query) ->
-  Query#query{batchsize = -1};
-query_to_op_msg_cmd(false, Query) ->
+query_to_op_msg_cmd(Query) ->
   #query{database = DB, slaveok = SlaveOk, selector = Selector} = Query,
   %% Handle maps and BSON documents differently for MongoDB 6.0+ compatibility
   NewSelector = case Selector of
@@ -177,8 +153,7 @@ command(Connection, Command, _IsSlaveOk = true) ->
     #'query'{
       collection = <<"$cmd">>,
       selector = Command,
-      slaveok = true,
-      sok_overriden = true
+      slaveok = true
     });
 command(Connection, Command, _IsSlaveOk = false) ->
   command(Connection, Command).
@@ -248,39 +223,8 @@ op_msg_raw_result(Connection, OpMsg) ->
       erlang:error({error, FromServer})
   end.
 
-request_raw_no_parse(Socket, Database, Request, NetModule) ->
-  Timeout = mc_utils:get_timeout(),
-  ok = set_opts(Socket, NetModule, false),
-  {ok, _, _} = mc_worker_logic:make_request(Socket, NetModule, Database, Request),
-  Result = recv_all(Socket, Timeout, NetModule),
-  ok = set_opts(Socket, NetModule, true),
-  Result.
-
-%% @private
-set_opts(Socket, ssl, Value) ->
-  ssl:setopts(Socket, [{active, Value}]);
-set_opts(Socket, gen_tcp, Value) ->
-  inet:setopts(Socket, [{active, Value}]).
-
-%% @private
-recv_all(Socket, Timeout, NetModule) ->
-  recv_all(Socket, Timeout, NetModule, <<>>).
-recv_all(Socket, Timeout, NetModule, Rest) ->
-  {ok, Packet} = NetModule:recv(Socket, 0, Timeout),
-  case mc_worker_logic:decode_responses(<<Rest/binary, Packet/binary>>) of
-    {[], Unfinished} -> recv_all(Socket, Timeout, NetModule, Unfinished);
-    {Responses, _} -> Responses
-  end.
-
 %% @private
 reply(ok) -> ok;
-reply(#reply{cursornotfound = false, queryerror = false} = Reply) ->
-  {Reply#reply.cursorid, Reply#reply.documents};
-reply(#reply{cursornotfound = false, queryerror = true} = Reply) ->
-  [Doc | _] = Reply#reply.documents,
-  process_error(maps:get(<<"code">>, Doc), Doc);
-reply(#reply{cursornotfound = true, queryerror = false} = Reply) ->
-  erlang:error({bad_cursor, Reply#reply.cursorid});
 reply({error, Error}) ->
   process_error(error, Error);
 reply(#op_msg_response{response_doc = (#{<<"cursor">> := #{<<"firstBatch">> := Batch, <<"id">> := Id}} = Doc)}) when
@@ -303,10 +247,6 @@ process_error(Code, _) when ?UNAUTHORIZED_ERROR(Code) ->
   erlang:error(unauthorized);
 process_error(_, Doc) ->
   erlang:error({bad_query, Doc}).
-
-%% @private
-select_batchsize(undefined, Batchsize) -> Batchsize;
-select_batchsize(Batchsize, _) -> Batchsize.
 
 %% @private
 determine_cursor(#{<<"cursor">> := Cursor}) -> find_batchsize(Cursor);

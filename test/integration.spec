@@ -9,7 +9,7 @@
   mongo_api_SUITE,
   op_msg_auth_source_SUITE,
   property_SUITE,
-  protocol_detection_SUITE,
+  op_msg_SUITE,
   srv_connect_SUITE,
   switch_db_SUITE,
   tcp_keepalive_SUITE

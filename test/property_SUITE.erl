@@ -15,8 +15,7 @@ all() ->
     prop_bson_document_roundtrip,
     prop_bson_append_associative,
     prop_ping_command_idempotent,
-    prop_insert_find_roundtrip,
-    prop_protocol_detection_consistent
+    prop_insert_find_roundtrip
   ].
 
 init_per_suite(Config) ->
@@ -153,31 +152,6 @@ prop_insert_find_roundtrip(Config) ->
   true = proper:quickcheck(Property, [{numtests, 20}, {to_file, user}]),
   ok.
 
-%% Test that protocol detection is consistent
-prop_protocol_detection_consistent(Config) ->
-  Database = ?config(database, Config),
-  
-  Property = ?FORALL(_, integer(),
-    begin
-      try
-        {ok, Conn1} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
-        Protocol1 = mc_worker_pid_info:get_protocol_type(Conn1),
-        mc_worker_api:disconnect(Conn1),
-        
-        {ok, Conn2} = mc_worker_api:connect(mc_test_utils:mongo_connect_opts([{database, Database}])),
-        Protocol2 = mc_worker_pid_info:get_protocol_type(Conn2),
-        mc_worker_api:disconnect(Conn2),
-        
-        % Protocol should be the same for the same MongoDB instance
-        Protocol1 =:= Protocol2 andalso
-        (Protocol1 =:= op_msg orelse Protocol1 =:= legacy)
-      catch
-        _:_ -> false
-      end
-    end),
-  
-  true = proper:quickcheck(Property, [{numtests, 10}, {to_file, user}]),
-  ok.
 
 %%====================================================================
 %% Generators

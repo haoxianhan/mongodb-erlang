@@ -182,11 +182,8 @@ handle_info(_, State) ->
 
 %% @hidden
 terminate(_, #state{cursor = 0}) -> ok;
-terminate(_, #state{connection = Connection, cursor = Cursor} = State) ->
-  case mc_utils:use_legacy_protocol(Connection) of
-    true -> gen_server:call(Connection, #killcursor{cursorids = [Cursor]});
-    false -> mc_connection_man:request_worker(Connection, kill_command(State))
-  end.
+terminate(_, #state{connection = Connection} = State) ->
+  mc_connection_man:request_worker(Connection, kill_command(State)).
 
 kill_command(#state{database = DB, collection = Collection, cursor = Cursor}) ->
   #op_msg_command{database = DB, command_doc = [{<<"killCursors">>, Collection}, {<<"cursors">>, [Cursor]}]}.
@@ -201,15 +198,7 @@ next_i(#state{batch = [Doc | Rest]} = State, _Timeout) ->
 next_i(#state{batch = [], cursor = 0} = State, _Timeout) ->
   {{}, State};
 next_i(#state{batch = [], connection = Connection} = State, Timeout) ->
-  next_i(mc_utils:use_legacy_protocol(Connection), State, Timeout).
-
-next_i(true, State, Timeout) ->
-  Reply = gen_server:call(State#state.connection, get_more(true, State), Timeout),
-  Cursor = Reply#reply.cursorid,
-  Batch = Reply#reply.documents,
-  next_i(State#state{cursor = Cursor, batch = Batch}, Timeout);
-next_i(false, State, Timeout) ->
-  Result = mc_connection_man:request_worker(State#state.connection, get_more(false, State)),
+  Result = mc_connection_man:request_worker(Connection, get_more(State)),
   case Result of
     #{<<"cursor">>:=#{<<"id">>:=NewCursorId,<<"nextBatch">>:=Batch},<<"ok">>:=1.0} ->
       next_i(State#state{cursor = NewCursorId, batch = Batch}, Timeout);
@@ -238,9 +227,7 @@ rest_i(State, Acc, Limit, Timeout) ->
 format_batch([#{<<"cursor">> := #{<<"firstBatch">> := Batch}}]) -> Batch;
 format_batch(Reply) -> Reply.
 
-get_more(true, #state{database = DB, collection = Coll, cursor = Id, batchsize = Size}) ->
-  #getmore{database = DB, collection = Coll, cursorid = Id, batchsize = Size};
-get_more(false, #state{database = DB, collection = Coll, cursor = Id, batchsize = Size}) ->
+get_more(#state{database = DB, collection = Coll, cursor = Id, batchsize = Size}) ->
   #op_msg_command{database = DB, command_doc = [{<<"getMore">>, Id},
     {<<"collection">>, Coll}, {<<"batchSize">>, Size}]}.
 
@@ -251,9 +238,8 @@ cursor_namespace_test() ->
   DB = <<"other">>,
   Coll = <<"items.events">>,
   State = #state{database = DB, collection = Coll, cursor = 42, batchsize = 2},
-  ?assertMatch(#getmore{database = DB, collection = Coll, cursorid = 42}, get_more(true, State)),
   ?assertMatch(#op_msg_command{database = DB, command_doc = [{<<"getMore">>, 42}, {<<"collection">>, Coll} | _]},
-    get_more(false, State)),
+    get_more(State)),
   ?assertMatch(#op_msg_command{database = DB, command_doc = [{<<"killCursors">>, Coll}, {<<"cursors">>, [42]}]},
     kill_command(State)).
 -endif.

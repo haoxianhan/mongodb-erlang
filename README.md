@@ -63,24 +63,7 @@ The driver provides two API layers:
 
 ## Wire Protocol (`OP_MSG`)
 
-MongoDB 3.6 introduced `OP_MSG`, and MongoDB 5.1+ removed the legacy opcodes (`OP_QUERY`, `OP_INSERT`, etc.).
-
-By default, `use_legacy_protocol` is set to `auto`: on connection startup, the driver probes the server with `hello` over `OP_MSG` and selects `OP_MSG` automatically for all modern MongoDB servers.
-
-You can override this globally via application configuration:
-
-```erlang
-application:set_env(mongodb, use_legacy_protocol, false).
-```
-
-Or per connection in `mc_worker_api:connect/1` / `mc_worker:start_link/1` options:
-
-```erlang
-{ok, Connection} = mc_worker_api:connect([
-  {database, <<"test">>},
-  {use_legacy_protocol, false}
-]).
-```
+v4 targets MongoDB 7.0 and 8.0+ using only `OP_MSG`. Remove `use_legacy_protocol` from application and connection options. `MONGODB-CR` is no longer supported.
 
 ## `mc_worker_api` — Direct Connection Client
 
@@ -113,7 +96,6 @@ Common connection options:
 | `{ssl, boolean()}` | `false` | Enable TLS via `ssl`. |
 | `{ssl_opts, proplists:proplist()}` | `[]` | Options passed to `ssl:connect/4`. |
 | `{timeout, timeout()}` | `infinity` | TCP/TLS connect timeout. |
-| `{use_legacy_protocol, auto \| false \| true}` | `auto` | Wire protocol selection (`OP_MSG` vs legacy). |
 | `{register, atom() \| fun((pid()) -> any())}` | `undefined` | Register worker under a local name or callback. |
 | `{next_req_fun, fun(() -> any())}` | `fun() -> ok end` | Hook invoked immediately after sending each request (for example early `poolboy:checkin/2` with `{strategy, fifo}`). |
 

@@ -82,26 +82,10 @@ connect(Args) ->  % TODO args as map
         true -> atom_to_binary(AuthSourceRaw, utf8);
         false -> AuthSourceRaw
       end,
-      AuthMode = auth_mode(Connection),
-      mc_auth_logic:auth(Connection, AuthMode, AuthSource, Login, Password);
+      mc_auth_logic:auth(Connection, scram_sha_1, AuthSource, Login, Password);
     false -> ok
   end,
   {ok, Connection}.
-
-auth_mode(Connection) ->
-  Command =
-    case mc_utils:use_legacy_protocol(Connection) of
-      true -> bson:document([{isMaster, 1}]);
-      false -> bson:document([{hello, 1}])
-    end,
-  case command(Connection, Command) of
-    {true, #{<<"maxWireVersion">> := WireVersion}} when WireVersion >= 3 ->
-      modern;
-    {true, _} ->
-      legacy;
-    {false, Reason} ->
-      erlang:error(Reason)
-  end.
 
 -spec disconnect(pid()) -> ok.
 disconnect(Connection) ->
@@ -139,17 +123,9 @@ insert(Connection, Coll, Doc, WC) ->
 insert(Connection, Coll, Doc, WC, DB) when is_tuple(Doc); is_map(Doc) ->
   {Res, [UDoc | _]} = insert(Connection, Coll, [Doc], WC, DB),
   {Res, UDoc};
-insert(Connection, Coll, Docs, WC, DB) ->
+insert(Connection, Coll, Docs, WriteConcern, DB) ->
   ConvertedDocs = prepare(Docs, fun assign_id/1),
-  UseLegacyProtocol = mc_utils:use_legacy_protocol(Connection),
-  insert(UseLegacyProtocol, Connection, Coll, WC, DB, ConvertedDocs).
-
-insert(true, Connection, Coll, WriteConcern, DB, ConvertedDocs) ->
-  Command =
-    command(DB, Connection, {<<"insert">>, Coll, <<"documents">>, ConvertedDocs, <<"writeConcern">>, WriteConcern}),
-  {Command, ConvertedDocs};
-insert(false, Connection, Coll, WriteConcern, _DB, ConvertedDocs) ->
-  Msg = #op_msg_write_op{
+  Msg = #op_msg_write_op{database = DB,
     command = insert,
     collection = Coll,
     extra_fields = [{<<"writeConcern">>, WriteConcern}],
@@ -191,14 +167,7 @@ update(Connection, Coll, Selector, Doc, Upsert, MultiUpdate, WC) ->
 -spec update(pid(), collection(), selector(), map() | bson:document(), boolean(), boolean(), bson:document(), database()) -> {boolean(), map()}.
 update(Connection, Coll, Selector, Doc, Upsert, MultiUpdate, WriteConcern, DB) ->
   ConvertedDocs = prepare(Doc, fun(D) -> D end),
-  UseLegacyProtocol = mc_utils:use_legacy_protocol(Connection),
-  update(UseLegacyProtocol, Connection, Coll, Selector, ConvertedDocs, Upsert, MultiUpdate, WriteConcern, DB).
-
-update(true, Connection, Coll, Selector, ConvertedDocs, Upsert, MultiUpdate, WriteConcern, DB) ->
-    command(DB, Connection, {<<"update">>, Coll, <<"updates">>, [#{<<"q">> => Selector, <<"u">> => ConvertedDocs,
-      <<"upsert">> => Upsert, <<"multi">> => MultiUpdate}], <<"writeConcern">>, WriteConcern});
-update(false, Connection, Coll, Selector, ConvertedDocs, Upsert, MultiUpdate, WriteConcern, _DB) ->
-  Msg = #op_msg_write_op{
+  Msg = #op_msg_write_op{database = DB,
     command = update,
     collection = Coll,
     extra_fields = [{<<"writeConcern">>, WriteConcern}],
@@ -257,14 +226,7 @@ delete_limit(Connection, Coll, Selector, Limit, WriteConcern) ->
 %% @doc Delete selected documents
 -spec delete_limit(pid(), collection(), selector(), integer(), bson:document(), database()) -> {boolean(), map()}.
 delete_limit(Connection, Coll, Selector, Limit, WriteConcern, DB) ->
-  UseLegacyProtocol = mc_utils:use_legacy_protocol(Connection),
-  delete_limit(UseLegacyProtocol, Connection, Coll, Selector, Limit, WriteConcern, DB).
-
-delete_limit(true, Connection, Coll, Selector, Limit, WriteConcern, DB) ->
-  command(DB, Connection, {<<"delete">>, Coll, <<"deletes">>,
-    [#{<<"q">> => Selector, <<"limit">> => Limit}], <<"writeConcern">>, WriteConcern});
-delete_limit(false, Connection, Coll, Selector, Limit, WriteConcern, _DB) ->
-  Msg = #op_msg_write_op{command = delete,
+  Msg = #op_msg_write_op{database = DB,command = delete,
     collection = Coll,
     extra_fields = [{<<"writeConcern">>, WriteConcern}],
     documents_name = <<"deletes">>,
@@ -302,19 +264,6 @@ find_one(Connection, Coll, Selector, Args, Db) ->
   Projector = maps:get(projector, Args, #{}),
   Skip = maps:get(skip, Args, 0),
   ReadPref = maps:get(readopts, Args, #{<<"mode">> => <<"primary">>}),
-  UseLegacyProtocol = mc_utils:use_legacy_protocol(Connection),
-  find_one(UseLegacyProtocol, Connection, Coll, Selector, Projector, Skip, ReadPref, Db).
-
-find_one(true, Connection, Coll, Selector, Projector, Skip, ReadPref, Db) ->
-  find_one(Connection,
-    #'query'{
-      database = Db,
-      collection = Coll,
-      selector = mongoc:append_read_preference(Selector, ReadPref),
-      projector = Projector,
-      skip = Skip
-    });
-find_one(false, Connection, Coll, Selector, Projector, Skip, ReadPref, Db) ->
   CommandDoc = [
     {<<"find">>, Coll},
     {<<"$readPreference">>, ReadPref},
@@ -346,12 +295,6 @@ find_one(Cmd = #{connection := Connection, collection := Collection, selector :=
 
 -spec find_one(pid() | atom(), query()) -> map() | undefined.
 find_one(Connection, Query) when is_record(Query, query) ->
-  UseLegacyProtocol = mc_utils:use_legacy_protocol(Connection),
-  find_one_with_query_record(UseLegacyProtocol, Connection, Query).
-
-find_one_with_query_record(true, Connection, Query) ->
-  mc_connection_man:read_one(Connection, Query);
-find_one_with_query_record(false, Connection, Query) ->
   #'query'{collection = Coll,
     skip = Skip,
     selector = Selector,
@@ -360,7 +303,7 @@ find_one_with_query_record(false, Connection, Query) ->
   Args = #{projector => Projector,
     skip => Skip,
     readopts => RP},
-find_one(Connection, Coll, NewSelector, Args).
+  find_one(Connection, Coll, NewSelector, Args, Query#query.database).
 
 %% @deprecated
 %% @doc Return selected documents.
@@ -380,13 +323,7 @@ find(Connection, Coll, Selector, Args) ->
 find(Connection, Coll, Selector, Args, Db) ->
   Projector = maps:get(projector, Args, #{}),
   Skip = maps:get(skip, Args, 0),
-  BatchSize =
-        case mc_utils:use_legacy_protocol(Connection) of
-            true ->
-                maps:get(batchsize, Args, 0);
-            false ->
-                maps:get(batchsize, Args, 101)
-        end,
+  BatchSize = maps:get(batchsize, Args, 101),
   ReadPref = maps:get(readopts, Args, #{<<"mode">> => <<"primary">>}),
   find(Connection,
     #'query'{
@@ -396,8 +333,7 @@ find(Connection, Coll, Selector, Args, Db) ->
       projector = Projector,
       skip = Skip,
       batchsize = BatchSize,
-      slaveok = true,
-      sok_overriden = true
+      slaveok = true
     }).
 
 %% @doc Return projection of selected documents.
@@ -416,16 +352,14 @@ find(Cmd = #{connection := Connection, collection := Collection, selector := Sel
 
 -spec find(pid() | atom(), query()) -> {ok, cursor()} | [].
 find(Connection, Query) when is_record(Query, query) ->
-  FixedQuery = fixed_query(mc_utils:use_legacy_protocol(Connection), Query),
+  FixedQuery = fixed_query(Query),
   case mc_connection_man:read(Connection, FixedQuery) of
     [] -> [];
     {ok, Cursor} when is_pid(Cursor) ->
       {ok, Cursor}
   end.
 
-fixed_query(true, Query) ->
-  Query;
-fixed_query(false, Query) ->
+fixed_query(Query) ->
   #'query'{database = Database, collection = Coll,
     skip = Skip,
     selector = Selector,
@@ -507,16 +441,9 @@ ensure_index(Connection, Coll, IndexSpec) ->
 
 -spec ensure_index(pid(), colldb(), bson:document(), database()) -> ok | {error, any()}.
 ensure_index(Connection, Coll, IndexSpec, DB) ->
-  ensure_index(mc_utils:use_legacy_protocol(Connection), Connection, Coll, IndexSpec, DB).
-
-ensure_index(true, Connection, Coll, IndexSpec, DB) ->
-  mc_connection_man:request_worker(Connection, #ensure_index{database = DB, collection = Coll, index_spec = IndexSpec});
-ensure_index(false, Connection, Coll, IndexSpec, DB) ->
   %% MongoDB createIndexes command requires indexes to be an array
-  case command(DB, Connection, {<<"createIndexes">>, Coll, <<"indexes">>, [IndexSpec]}) of
-    {true, _Result} -> ok;
-    {false, Error} -> {error, Error}
-  end.
+  {true, _} = command(DB, Connection, {<<"createIndexes">>, Coll, <<"indexes">>, [IndexSpec]}),
+  ok.
 
 %% @doc Execute given MongoDB command and return its result.
 -spec command(pid(), selector()) -> {boolean(), map()} | {ok, cursor()}.
@@ -597,5 +524,5 @@ assign_id(Doc) ->
 explicit_database_test() ->
   Query = #query{database = <<"other">>, collection = <<"items">>, selector = #{}, projector = #{}, batchsize = 2},
   ?assertMatch(#op_msg_command{database = <<"other">>, command_doc = [{<<"find">>, <<"items">>} | _]},
-    fixed_query(false, Query)).
+    fixed_query(Query)).
 -endif.

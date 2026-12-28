@@ -42,13 +42,5 @@
 -type op_msg_command() :: #op_msg_command{}.
 -type op_msg_write_op() :: #op_msg_write_op{}.
 -type op_msg_response() :: #op_msg_response{}.
--type request() :: query()
-| op_msg_command()
-| op_msg_write_op()
-| #killcursor{}
-| #insert{}
-| #update{}
-| #delete{}
-| #getmore{}
-| #ensure_index{}.
+-type request() :: op_msg_command() | op_msg_write_op().
 -endif.
