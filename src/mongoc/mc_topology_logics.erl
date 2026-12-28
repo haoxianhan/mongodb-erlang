@@ -16,7 +16,7 @@
 -define(SEC_ARB_OTH(ST), ST =:= rsSecondary; ST =:= rsArbiter; ST =:= rsOther).
 -define(STAL_MONGS(ST), ST =:= standalone; ST =:= mongos).
 -define(UNKN_GHST(ST), ST =:= unknown; ST =:= rsGhost).
--define(NOT_MAX(E, M), E =/= undefined, M =/= undefined, E < M).
+
 
 %% API
 -export([update_topology_state/2, init_seeds/4, init_seeds/1, remove_server/2, refresh_type/1]).
@@ -86,17 +86,13 @@ update_topology_state(
   State#topology_state{type = checkIfHasPrimary(Tab)};
 update_topology_state(Server = #mc_server{type = rsPrimary, setName = SetName}, State = #topology_state{setName = SetName}) -> %% REPLICASETWITHPRIMARY
   update_topology_state(Server, State#topology_state{setName = undefined});
-update_topology_state(#mc_server{type = rsPrimary, electionId = ElectionId, pid = Pid},
-    State = #topology_state{setName = undefined, maxElectionId = MaxElectionId, servers = Tab}) when ?NOT_MAX(ElectionId, MaxElectionId) ->
-  ets:update_element(Tab, Pid, {#mc_server.type, unknown}),
-  State#topology_state{type = checkIfHasPrimary(Tab)};
 update_topology_state(
-    #mc_server{type = rsPrimary, setName = SetName, electionId = ElectionId, hosts = Hosts, arbiters = Arbiters, passives = Passives},
+    #mc_server{type = rsPrimary, setName = SetName, setVersion = Version, electionId = ElectionId, hosts = Hosts, arbiters = Arbiters, passives = Passives},
     State = #topology_state{setName = undefined, topology_opts = Topts, worker_opts = Wopts, servers = Tab}) ->
   HostsList = lists:flatten([Hosts, Arbiters, Passives]),
   init_seeds(HostsList, Tab, Topts, Wopts),
   stop_servers_not_in_list(HostsList, Tab),
-  State#topology_state{setName = SetName, maxElectionId = ElectionId, type = checkIfHasPrimary(Tab)};
+  State#topology_state{setName = SetName, maxElectionId = ElectionId, setVersion = Version, type = checkIfHasPrimary(Tab)};
 update_topology_state(#mc_server{type = rsPrimary, pid = Pid, setName = SSetName},
     State = #topology_state{setName = CSetName, servers = Tab}) when SSetName =/= CSetName ->
   remove_server(State#topology_state.servers, Pid),

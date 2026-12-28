@@ -153,7 +153,7 @@ handle_cast({drop_server, Pid}, State = #topology_state{servers = Tab}) ->
 handle_cast(update_topology, State = #topology_state{servers = Tab}) ->
   ets:foldl(
     fun(E, Acc) ->
-      mc_monitor:next_loop(E#mc_server.pid),
+      mc_server:request_check(E#mc_server.pid),
       Acc
     end, [], Tab),
   {noreply, State};
@@ -202,7 +202,7 @@ parse_ismaster(Server, IsMaster, RTT, State = #topology_state{servers = Tab}) ->
     [Saved] -> apply_ismaster(Saved, IsMaster, RTT, State)
   end.
 
-apply_ismaster(Saved, IsMaster, RTT, State = #topology_state{servers = Tab}) ->
+apply_ismaster(Saved, IsMaster, RTT, State) ->
   SType = server_type(IsMaster),
   {OldRTT, NRTT} = parse_rtt(Saved#mc_server.old_rtt, Saved#mc_server.rtt, RTT),
   ToUpdate = Saved#mc_server{
@@ -223,6 +223,37 @@ apply_ismaster(Saved, IsMaster, RTT, State = #topology_state{servers = Tab}) ->
     ismaster = is_master(IsMaster),
     secondary = maps:get(<<"secondary">>, IsMaster, undefined)
   },
+  publish_server(ToUpdate, State).
+
+publish_server(#mc_server{type = rsPrimary, setName = Name, pid = Pid} = Server,
+    #topology_state{type = Type, setName = Expected, servers = Tab} = State)
+    when Type =/= sharded andalso (Expected =:= undefined orelse Expected =:= Name) ->
+  case stale_primary(Server, State) of
+    true -> handle_server_to_unknown(Pid, State);
+    false ->
+      %% Retire the old primary before publishing its successor to ETS readers.
+      [handle_server_to_unknown(Other, State) ||
+        #mc_server{type = rsPrimary, pid = Other} <- ets:tab2list(Tab), Other =/= Pid],
+      publish(Server, State)
+  end;
+publish_server(Server, State) ->
+  publish(Server, State).
+
+stale_primary(#mc_server{setVersion = V, electionId = E, maxWireVersion = Wire},
+    #topology_state{setVersion = MaxV, maxElectionId = MaxE}) ->
+  case Wire >= 17 of
+    true -> older(E, MaxE, V, MaxV);
+    false -> older(V, MaxV, E, MaxE)
+  end.
+
+older(Key, Key, Value, Max) -> less(Value, Max);
+older(Key, MaxKey, _, _) -> less(Key, MaxKey).
+
+less(_, undefined) -> false;
+less(undefined, _) -> true;
+less(Value, Max) -> Value < Max.
+
+publish(ToUpdate = #mc_server{type = SType}, State = #topology_state{servers = Tab}) ->
   ets:insert(Tab, ToUpdate),
   mc_server:update_ismaster(ToUpdate#mc_server.pid, {SType, ToUpdate}),
   mc_topology_logics:update_topology_state(ToUpdate, State).
@@ -233,9 +264,8 @@ is_master(_) -> undefined.
 
 %% @private
 parse_rtt(_, undefined, RTT) -> {RTT, RTT};
-parse_rtt(OldRTT, CurRTT, RTT) ->
-  A = 0.2,
-  {CurRTT, A * RTT + (1 - A) * OldRTT / 1000}.
+parse_rtt(_, CurRTT, RTT) ->
+  {CurRTT, 0.2 * RTT + 0.8 * CurRTT}.
 
 %% @private
 server_type(#{<<"ismaster">> := true, <<"secondary">> := false, <<"setName">> := _}) ->

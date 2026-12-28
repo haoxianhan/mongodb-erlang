@@ -13,7 +13,7 @@
 -include("mongoc.hrl").
 
 %% API
--export([start/4, stop/1, get_pool/1, get_pool/2, update_ismaster/2, update_unknown/1]).
+-export([start/4, stop/1, request_check/1, get_pool/1, get_pool/2, update_ismaster/2, update_unknown/1]).
 
 %% gen_server callbacks
 -export([init/1,
@@ -46,6 +46,8 @@
 %%%===================================================================
 %%% API
 %%%===================================================================
+
+request_check(Pid) -> gen_server:cast(Pid, request_check).
 
 stop(Pid) -> gen_server:cast(Pid, stop).
 
@@ -121,6 +123,9 @@ handle_call(get_pool, _From, State = #state{pool = Pid}) ->
 handle_call(_Request, _From, State) ->
   {reply, ok, State}.
 
+handle_cast(request_check, State = #state{monitor = Monitor}) ->
+  mc_monitor:next_loop(Monitor),
+  {noreply, State};
 handle_cast(stop, State) ->
   {stop, normal, State};
 handle_cast(init_monitor, State) ->

@@ -30,8 +30,8 @@ select_server(Topology, nearest, Tags) ->
   get_nearest(select_server(Topology, primary, Tags), select_server(Topology, secondary, Tags));
 select_server(Topology, Mode, Tags) ->
   {Tab, TType, Threshold} = mc_topology:get_state_part(Topology),
-  LowestRTT = ets:foldl(fun count_lowest_rtt/2, 0, Tab),
-  MaxRTT = LowestRTT + Threshold,
+  LowestRTT = ets:foldl(fun count_lowest_rtt/2, infinity, Tab),
+  MaxRTT = case LowestRTT of infinity -> infinity; _ -> LowestRTT + Threshold end,
   Candidates = ets:foldl(
     fun(E, Acc) ->
       case is_candidate(Mode, Tags, E, MaxRTT) of
@@ -44,7 +44,6 @@ select_server(Topology, Mode, Tags) ->
 
 
 %% @private
-count_lowest_rtt(#mc_server{rtt = RTT, type = Type}, 0) when ?SUITABLE_TYPE(Type) -> RTT;
 count_lowest_rtt(#mc_server{rtt = RTT, type = Type}, Acc) when ?SUITABLE_TYPE(Type) andalso RTT < Acc -> RTT;
 count_lowest_rtt(_, Acc) -> Acc.
 
@@ -62,6 +61,8 @@ select_candidate(primary, _, [Primary]) ->
 select_candidate(primary, sharded, List) ->
   Len = length(List),
   pick_random(List, Len);
+select_candidate(primary, _, _) ->
+  undefined;
 select_candidate(secondary, _, List) ->
   Len = length(List),
   pick_random(List, Len).
@@ -98,3 +99,9 @@ check_tags(Server, Tags, STags) ->
     true ->
       Server
   end.
+-ifdef(TEST).
+-include_lib("eunit/include/eunit.hrl").
+
+ambiguous_primary_test() ->
+  ?assertEqual(undefined, select_candidate(primary, replicaSetWithPrimary, [a, b])).
+-endif.
