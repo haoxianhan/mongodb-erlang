@@ -9,10 +9,10 @@
 all() ->
   [
     ensure_index_test,
-    per_connection_protocol_type_test,
     count_test,
     find_one_test,
     find_test,
+    overflow_cursor_test,
     upsert_and_update_test
   ].
 
@@ -42,17 +42,21 @@ init_per_testcase(Case, Config) ->
   end,
   
   Seed = mc_test_utils:mongo_seed(),
+  PoolOpts = case Case of
+    overflow_cursor_test -> [{pool_size, 0}, {max_overflow, 1}, {overflow_ttl, 0}];
+    _ -> [{pool_size, 1}, {max_overflow, 0}]
+  end,
   %% Now connect with the pool using the appropriate auth settings
   {ok, Pid} = case UseAuth of
     true ->
       ct:log("Connecting with authentication"),
       mongo_api:connect(single, [Seed],
-        [{pool_size, 1}, {max_overflow, 0}], 
+        PoolOpts,
         [{database, Database}, {login, <<"user">>}, {password, <<"test">>}]);
     false ->
       ct:log("Connecting without authentication"),
       mongo_api:connect(single, [Seed],
-        [{pool_size, 1}, {max_overflow, 0}], [{database, Database}])
+        PoolOpts, [{database, Database}])
   end,
   [{connection, Pid}, {collection, mc_test_utils:collection(?MODULE, Case)} | Config].
 
@@ -84,40 +88,6 @@ ensure_index_test(Config) ->
     <<"name">>, <<"z_first_1_a_last_1">>
   }),
   Config.
-
-%% regardless of application env, we can set the protocol type per connection
-per_connection_protocol_type_test(Config) ->
-  {ok, MCWorkerConnection0} =
-    mc_worker:start_link(mc_test_utils:mongo_connect_opts([
-      {database, ?config(database, Config)}
-      , {w_mode, safe}
-      , {use_legacy_protocol, true}
-    ])),
-  ?assert(mc_utils:use_legacy_protocol(MCWorkerConnection0)),
-  MRef0 = monitor(process, MCWorkerConnection0),
-  mc_worker:disconnect(MCWorkerConnection0),
-  receive
-    {'DOWN', MRef0, process, MCWorkerConnection0, _} ->
-      ok
-  after
-    1_000 -> ct:fail("worker didn't halt")
-  end,
-  {ok, MCWorkerConnection1} =
-    mc_worker:start_link(mc_test_utils:mongo_connect_opts([
-      {database, ?config(database, Config)}
-      , {w_mode, safe}
-      , {use_legacy_protocol, false}
-    ])),
-  ?assertNot(mc_utils:use_legacy_protocol(MCWorkerConnection1)),
-  MRef1 = monitor(process, MCWorkerConnection1),
-  mc_worker:disconnect(MCWorkerConnection1),
-  receive
-    {'DOWN', MRef1, process, MCWorkerConnection1, _} ->
-      ok
-  after
-    1_000 -> ct:fail("worker didn't halt")
-  end,
-  ok.
 
 count_test(Config) ->
   Collection = ?config(collection, Config),
@@ -233,3 +203,22 @@ upsert_and_update_test(Config) ->
     <<"tags">> := ["coats", "outerwear", "clothing"],
     <<"ratings">> := [#{<<"by">> := "ijk", <<"rating">> := 4}]}] = mc_cursor:rest(Cursor1),
   Config.
+
+overflow_cursor_test(Config) ->
+  Topology = ?config(connection, Config),
+  Coll = ?config(collection, Config),
+  {{true, _}, _} = mongo_api:insert(Topology, Coll, [#{i => I} || I <- lists:seq(1, 5)]),
+  {ok, Cursor} = mongo_api:find(Topology, Coll, #{}, #{}, 0, 2),
+  {ok, #{pool := Pool}} = mc_topology:get_pool(Topology),
+  %% A synchronous status call orders the overflow checkin before getMore.
+  {_, 0, 0, 0} = poolboy:status(Pool),
+  ?assertEqual(5, length(mc_cursor:rest(Cursor))),
+  Docs = mongoc:transaction(Topology, fun(#{pool := Worker}) ->
+    {ok, Inside} = mc_worker_api:find(Worker, Coll, #{}, #{batchsize => 2}),
+    mc_cursor:rest(Inside)
+  end),
+  ?assertEqual(5, length(Docs)),
+  {ok, Partial} = mongo_api:find(Topology, Coll, #{}, #{}, 0, 2),
+  Ref = monitor(process, Partial),
+  mc_cursor:close(Partial),
+  receive {'DOWN', Ref, process, Partial, normal} -> ok after 5000 -> error(close_timeout) end.

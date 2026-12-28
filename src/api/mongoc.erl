@@ -59,23 +59,26 @@ transaction(Topology, Transaction, Options) ->
 transaction(Topology, Transaction, Options, Timeout) ->
   case mc_topology:get_pool(Topology, Options) of
     {ok, Pool = #{pool := C}} ->
-      try poolboy:transaction(C, fun(Worker) -> Transaction(Pool#{pool => Worker}) end, Timeout)
+      Run = fun(Worker) ->
+        mc_cursor:with_pool(C, Worker, fun() -> Transaction(Pool#{pool => Worker}) end)
+      end,
+      try poolboy:transaction(C, Run, Timeout)
       catch
         error:not_master ->
           mc_topology:update_topology(Topology),
-          ?LOG_ERROR("transaction error:~p reason:~p", [error, not_master], #{domain => [mongodb, mongoc]}),
+          ?LOG_ERROR("transaction error:~p reason:~p", [error, not_master], #{component => mongodb, subsystem => mongoc}),
           {error, not_master};
         error:{bad_query, {not_master, _}} ->
           mc_topology:update_topology(Topology),
-          ?LOG_ERROR("transaction error:~p reason:~p", [error, not_master], #{domain => [mongodb, mongoc]}),
+          ?LOG_ERROR("transaction error:~p reason:~p", [error, not_master], #{component => mongodb, subsystem => mongoc}),
           {error, not_master};
         E:R ->
           mc_topology:update_topology(Topology),
-          ?LOG_ERROR("transaction error:~p reason:~p", [E, R], #{domain => [mongodb, mongoc]}),
+          ?LOG_ERROR("transaction error:~p reason:~p", [E, R], #{component => mongodb, subsystem => mongoc}),
           {error, R}
       end;
     Error ->
-      ?LOG_ERROR("mc_topology get_pool error:~p", [Error], #{domain => [mongodb, mongoc]}),
+      ?LOG_ERROR("mc_topology get_pool error:~p", [Error], #{component => mongodb, subsystem => mongoc}),
       Error
   end.
 
@@ -181,45 +184,38 @@ extract_read_preference(Selector) when is_tuple(Selector) ->
 
 %% @private
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := primary}) ->
-  Q#'query'{selector = S, slaveok = false, sok_overriden = true};
+  Q#'query'{selector = S, slaveok = false};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := primaryPreferred, tags := []}) ->
-  Q#'query'{selector = S, slaveok = true, sok_overriden = true};
+  Q#'query'{selector = S, slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := primaryPreferred, tags := Tags}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"primaryPreferred">>, <<"tags">> => bson:document(Tags)}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := secondary, tags := []}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"secondary">>}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := secondary, tags := Tags}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"secondary">>, <<"tags">> => bson:document(Tags)}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := secondaryPreferred, tags := []}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"secondaryPreferred">>}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := secondaryPreferred, tags := Tags}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"secondaryPreferred">>, <<"tags">> => bson:document(Tags)}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := nearest, tags := []}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"nearest">>}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(mongos, #'query'{selector = S} = Q, #{mode := nearest, tags := Tags}) ->
   Q#'query'{
     selector = append_read_preference(S, #{mode => <<"nearest">>, tags => bson:document(Tags)}),
-    slaveok = true,
-    sok_overriden = true};
+    slaveok = true};
 mongos_query_transform(_, Q, #{mode := primary}) ->
-  Q#'query'{slaveok = false, sok_overriden = true};
+  Q#'query'{slaveok = false};
 mongos_query_transform(_, Q, _) ->
-  Q#'query'{slaveok = true, sok_overriden = true}.
+  Q#'query'{slaveok = true}.

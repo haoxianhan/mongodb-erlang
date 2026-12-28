@@ -17,13 +17,7 @@ docs: clean-docs
 	rebar3 ex_doc
 
 clean-docs:
-	rm -f doc/*.html
-	rm -f doc/*.epub
-	rm -f doc/.build
-	rm -f doc/.build.epub
-	rm -f doc/search_data-*.js
-	rm -rf doc/dist
-	rm -rf doc/assets
+	rm -rf _build/ex_doc
 
 # Tests.
 tests: report-rebar3-version clean app eunit ct

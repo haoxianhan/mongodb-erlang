@@ -148,12 +148,12 @@ handle_cast({server_to_unknown, Server}, State) ->
   NState = handle_server_to_unknown(Server, State),
   {noreply, NState};
 handle_cast({drop_server, Pid}, State = #topology_state{servers = Tab}) ->
-  ets:delete(Tab, Pid),
-  {noreply, State};
+  mc_topology_logics:remove_server(Tab, Pid),
+  {noreply, mc_topology_logics:refresh_type(State)};
 handle_cast(update_topology, State = #topology_state{servers = Tab}) ->
   ets:foldl(
     fun(E, Acc) ->
-      mc_monitor:next_loop(E#mc_server.pid),
+      mc_server:request_check(E#mc_server.pid),
       Acc
     end, [], Tab),
   {noreply, State};
@@ -165,7 +165,7 @@ handle_info({'DOWN', MRef, _, _, _}, State = #topology_state{topology_opts = Top
     [[Pid, Host]] ->
       true = ets:delete(Tab, Pid),
       mc_topology_logics:init_seeds([Host], Tab, Topts, Wopts),
-      {noreply, State};
+      {noreply, mc_topology_logics:refresh_type(State)};
     [] ->
       {noreply, State}
   end;
@@ -187,21 +187,23 @@ try_register(Options) ->
 
 %% @private
 handle_server_to_unknown(Server, #topology_state{servers = Tab} = State) ->
-  [Saved] = ets:select(Tab, [{#mc_server{pid = Server, _ = '_'}, [], ['$_']}]),
-  ToUpdate = #mc_server{
-    pid = Saved#mc_server.pid,
-    mref = Saved#mc_server.mref,
-    host = Saved#mc_server.host,
-    type = unknown
-  },
-  ets:insert(Tab, ToUpdate),
-  mc_server:update_unknown(ToUpdate#mc_server.pid),
-  mc_topology_logics:update_topology_state(ToUpdate, State).
+  case ets:lookup(Tab, Server) of
+    [] -> State;
+    [Saved] ->
+      Unknown = Saved#mc_server{type = unknown, ismaster = undefined, rtt = undefined},
+      ets:insert(Tab, Unknown),
+      mc_server:update_unknown(Server),
+      mc_topology_logics:update_topology_state(Unknown, State)
+  end.
 
-%% @private
 parse_ismaster(Server, IsMaster, RTT, State = #topology_state{servers = Tab}) ->
+  case ets:lookup(Tab, Server) of
+    [] -> State;
+    [Saved] -> apply_ismaster(Saved, IsMaster, RTT, State)
+  end.
+
+apply_ismaster(Saved, IsMaster, RTT, State) ->
   SType = server_type(IsMaster),
-  [Saved] = ets:select(Tab, [{#mc_server{pid = Server, _ = '_'}, [], ['$_']}]),
   {OldRTT, NRTT} = parse_rtt(Saved#mc_server.old_rtt, Saved#mc_server.rtt, RTT),
   ToUpdate = Saved#mc_server{
     type = SType,
@@ -221,6 +223,37 @@ parse_ismaster(Server, IsMaster, RTT, State = #topology_state{servers = Tab}) ->
     ismaster = is_master(IsMaster),
     secondary = maps:get(<<"secondary">>, IsMaster, undefined)
   },
+  publish_server(ToUpdate, State).
+
+publish_server(#mc_server{type = rsPrimary, setName = Name, pid = Pid} = Server,
+    #topology_state{type = Type, setName = Expected, servers = Tab} = State)
+    when Type =/= sharded andalso (Expected =:= undefined orelse Expected =:= Name) ->
+  case stale_primary(Server, State) of
+    true -> handle_server_to_unknown(Pid, State);
+    false ->
+      %% Retire the old primary before publishing its successor to ETS readers.
+      [handle_server_to_unknown(Other, State) ||
+        #mc_server{type = rsPrimary, pid = Other} <- ets:tab2list(Tab), Other =/= Pid],
+      publish(Server, State)
+  end;
+publish_server(Server, State) ->
+  publish(Server, State).
+
+stale_primary(#mc_server{setVersion = V, electionId = E, maxWireVersion = Wire},
+    #topology_state{setVersion = MaxV, maxElectionId = MaxE}) ->
+  case Wire >= 17 of
+    true -> older(E, MaxE, V, MaxV);
+    false -> older(V, MaxV, E, MaxE)
+  end.
+
+older(Key, Key, Value, Max) -> less(Value, Max);
+older(Key, MaxKey, _, _) -> less(Key, MaxKey).
+
+less(_, undefined) -> false;
+less(undefined, _) -> true;
+less(Value, Max) -> Value < Max.
+
+publish(ToUpdate = #mc_server{type = SType}, State = #topology_state{servers = Tab}) ->
   ets:insert(Tab, ToUpdate),
   mc_server:update_ismaster(ToUpdate#mc_server.pid, {SType, ToUpdate}),
   mc_topology_logics:update_topology_state(ToUpdate, State).
@@ -231,9 +264,8 @@ is_master(_) -> undefined.
 
 %% @private
 parse_rtt(_, undefined, RTT) -> {RTT, RTT};
-parse_rtt(OldRTT, CurRTT, RTT) ->
-  A = 0.2,
-  {CurRTT, A * RTT + (1 - A) * OldRTT / 1000}.
+parse_rtt(_, CurRTT, RTT) ->
+  {CurRTT, 0.2 * RTT + 0.8 * CurRTT}.
 
 %% @private
 server_type(#{<<"ismaster">> := true, <<"secondary">> := false, <<"setName">> := _}) ->

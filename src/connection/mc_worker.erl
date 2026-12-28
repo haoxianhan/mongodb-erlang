@@ -4,10 +4,7 @@
 -include("mongo_protocol.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--define(WRITE(Req), is_record(Req, insert); is_record(Req, update); is_record(Req, delete)).
--define(READ(Req), is_record(Request, 'query'); is_record(Request, getmore)).
 -define(OP_MSG(Req), is_record(Request, 'op_msg_command'); is_record(Request, 'op_msg_write_op')).
--define(LOG_DEFAULT_DB, fun() -> ?LOG_INFO("Using default 'test' database", #{domain => [mongodb, worker]}), <<"test">> end).
 
 -export([start_link/1, database/2, disconnect/1, hibernate/1]).
 -export([
@@ -19,6 +16,9 @@
   code_change/3]).
 
 -dialyzer({no_fail_call, get_op_msg_write_concern/1}).
+%% init/1 is started via proc_lib:start_link/3 and hands off to gen_server:enter_loop/3,
+%% so it returns ok via proc_lib:init_ack/1 rather than a standard gen_server init/1 tuple.
+-dialyzer({no_behaviours, init/1}).
 
 -record(state, {
   socket :: gen_tcp:socket() | ssl:sslsocket(),
@@ -57,47 +57,28 @@ init(Options) ->
       try_register(Options),
       NetModule = get_set_opts_module(Options),
       NextReqFun = mc_utils:get_value(next_req_fun, Options, fun() -> ok end),
-      DefaultUseLegacyProtocol = application:get_env(mongodb, use_legacy_protocol, auto),
-      UseLegacyProtocol = mc_utils:get_value(use_legacy_protocol, Options, DefaultUseLegacyProtocol),
-      ProtoOpts = #{use_legacy_protocol => UseLegacyProtocol},
-      case mc_worker_pid_info:install_mc_worker_info(Options, NetModule, ConnState#conn_state.database, ProtoOpts) of
-        ok ->
-          proc_lib:init_ack({ok, self()}),
-          gen_server:enter_loop(?MODULE, [],
-            #state{socket = Socket,
-              conn_state = ConnState,
-              net_module = NetModule,
-              next_req_fun = NextReqFun});
-        {error, _} = Error ->
-          proc_lib:init_ack(Error)
-      end;
+      proc_lib:init_ack({ok, self()}),
+      gen_server:enter_loop(?MODULE, [],
+        #state{socket = Socket, conn_state = ConnState, net_module = NetModule, next_req_fun = NextReqFun});
     Error ->
       proc_lib:init_ack(Error)
   end.
 
 handle_call(NewState, _, State = #state{conn_state = OldState}) when is_record(NewState, conn_state) ->  % update state, return old
   {reply, {ok, OldState}, State#state{conn_state = NewState}};
-handle_call(CMD = #ensure_index{collection = Coll, index_spec = IndexSpec}, _, State) -> % ensure index request with insert request
-  #state{conn_state = ConnState, socket = Socket, net_module = NetModule} = State,
-  DB = get_database(CMD, ConnState),
-  Index = mc_worker_logic:ensure_index(IndexSpec, DB, Coll),
-  {ok, _, _} =
-    mc_worker_logic:make_request(
-      Socket,
-      NetModule,
-      ConnState#conn_state.database,
-      #insert{collection = mc_worker_logic:update_dbcoll(Coll, <<"system.indexes">>), documents = [Index]}),
-  {reply, ok, State};
 handle_call(Request, From, State) when ?OP_MSG(Request) ->  % MongoDB OpMsg request
-  process_op_msg_request(Request, From, State);
-handle_call(Request, From, State) when ?WRITE(Request) ->  % write requests (deprecated)
-  process_write_request(Request, From, State);
-handle_call(Request, From, State) when ?READ(Request) -> % read requests (and all through command)
-  process_read_request(Request, From, State);
-handle_call(Request, _, State = #state{socket = Socket, conn_state = ConnState, net_module = NetModule})
-  when is_record(Request, killcursor) ->
-  {ok, _, _} = mc_worker_logic:make_request(Socket, NetModule, ConnState#conn_state.database, Request),
-  {reply, ok, State};
+  process_op_msg_request(Request, From, infinity, State);
+handle_call({deadline, Deadline, {leased, Owner, Lease, Request}}, From, State) when ?OP_MSG(Request) ->
+  %% The checkout can end while the command is queued in this mailbox.
+  case is_process_alive(Owner) andalso atomics:get(Lease, 1) =:= 0 of
+    true -> handle_call({deadline, Deadline, Request}, From, State);
+    false -> {reply, lease_expired, State}
+  end;
+handle_call({deadline, Deadline, Request}, From, State) when ?OP_MSG(Request) ->
+  case Deadline =/= infinity andalso erlang:monotonic_time(millisecond) >= Deadline of
+    true -> {reply, request_expired, State};
+    false -> process_op_msg_request(Request, From, Deadline, State)
+  end;
 handle_call({stop, _}, _From, State) -> % stop request
   {stop, normal, ok, State}.
 
@@ -112,6 +93,10 @@ handle_cast(_, State) ->
   {noreply, State}.
 
 %% @hidden
+handle_info({{caller_down, Id}, Ref, process, _, _}, State) ->
+  discard_request(Id, Ref, State);
+handle_info({request_timeout, Id, Ref}, State) ->
+  discard_request(Id, Ref, State);
 handle_info({Net, _Socket, Data}, State = #state{request_storage = RequestStorage}) when Net =:= tcp; Net =:= ssl ->
   Buffer = <<(State#state.buffer)/binary, Data/binary>>,
   {Responses, Pending} = mc_worker_logic:decode_responses(Buffer),
@@ -119,7 +104,7 @@ handle_info({Net, _Socket, Data}, State = #state{request_storage = RequestStorag
   UState = need_hibernate(byte_size(Buffer), State),
   {noreply, UState#state{buffer = Pending, request_storage = UReqStor}};
 handle_info({NetR, _Socket}, State) when NetR =:= tcp_closed; NetR =:= ssl_closed ->
-  ?LOG_INFO("MongoDB connection closed by server: ~p, socket: ~p", [NetR, State#state.socket], #{domain => [mongodb, worker]}),
+  ?LOG_INFO("MongoDB connection closed by server: ~p, socket: ~p", [NetR, State#state.socket], #{component => mongodb, subsystem => worker}),
   {stop, {shutdown, NetR}, State};
 handle_info(hibernate, State) ->
   {noreply, State#state{hibernate_timer = undefined}, hibernate};
@@ -137,7 +122,7 @@ terminate(_, State = #state{net_module = NetModule}) ->
 code_change(_Old, State, _Extra) ->
   {ok, State}.
 
-process_op_msg_request(Request, From, State) ->
+process_op_msg_request(Request, {Caller, _} = From, Deadline, State) ->
   #state{socket = Socket,
     request_storage = RequestStorage,
     conn_state = CS,
@@ -155,8 +140,21 @@ process_op_msg_request(Request, From, State) ->
     _ ->  %ordinary request with response
       Next(),
       RespFun = mc_worker_logic:get_resp_fun(Request, From),  % save function, which will be called on response
-      URStorage = RequestStorage#{Id => RespFun},
+      Ref = erlang:monitor(process, Caller, [{tag, {caller_down, Id}}]),
+      Timer = case Deadline of
+        infinity -> undefined;
+        _ -> erlang:send_after(Deadline, self(), {request_timeout, Id, Ref}, [{abs, true}])
+      end,
+      URStorage = RequestStorage#{Id => {Ref, Timer, RespFun}},
       {noreply, UState#state{request_storage = URStorage}}
+  end.
+
+discard_request(Id, Ref, #state{request_storage = Requests} = State) ->
+  case maps:find(Id, Requests) of
+    {ok, {Ref, Timer, _}} ->
+      mc_worker_logic:cancel_watch(Ref, Timer),
+      {noreply, State#state{request_storage = maps:remove(Id, Requests)}};
+    _ -> {noreply, State}
   end.
 
 get_op_msg_write_concern(#op_msg_write_op{extra_fields = ExtraFields}) ->
@@ -171,74 +169,11 @@ get_op_msg_write_concern(#op_msg_command{command_doc = _Doc}) ->
   not_found.
 
 %% @private
-process_read_request(Request, From, State) ->
-  #state{socket = Socket,
-    request_storage = RequestStorage,
-    conn_state = CS,
-    net_module = NetModule,
-    next_req_fun = Next} = State,
-  Database = get_database(Request, CS),
-  {UpdReq, Selector} = get_query_selector(Request, CS),
-  {ok, PacketSize, Id} = mc_worker_logic:make_request(Socket, NetModule, Database, UpdReq),
-  UState = need_hibernate(PacketSize, State),
-  case get_write_concern(Selector) of
-    {<<"w">>, 0} -> %no concern request
-      Next(),
-      {reply, #reply{
-        cursornotfound = false,
-        queryerror = false,
-        cursorid = 0,
-        documents = [#{<<"ok">> => 1}]}, UState};
-    _ ->  %ordinary request with response
-      Next(),
-      RespFun = mc_worker_logic:get_resp_fun(UpdReq, From),  % save function, which will be called on response
-      URStorage = RequestStorage#{Id => RespFun},
-      {noreply, UState#state{request_storage = URStorage}}
-  end.
-
-%% @deprecated
-%% @private
-process_write_request(Request, _, State = #state{conn_state = #conn_state{write_mode = unsafe, database = Db}}) ->
-  #state{socket = Socket, net_module = NetModule} = State,
-  {ok, PacketSize, _} = mc_worker_logic:make_request(Socket, NetModule, Db, Request),
-  UState = need_hibernate(PacketSize, State),
-  {reply, ok, UState};
-process_write_request(Request, From, State = #state{conn_state = #conn_state{write_mode = Safe, database = Db}}) ->
-  #state{socket = Socket, net_module = NetModule, request_storage = ReqStor} = State,
-  Params = case Safe of safe -> {}; {safe, Param} -> Param end,
-  ConfirmWrite =
-    #'query'
-    { % check-write read request
-      batchsize = -1,
-      collection = mc_worker_logic:update_dbcoll(mc_worker_logic:collection(Request), <<"$cmd">>),
-      selector = bson:append({<<"getlasterror">>, 1}, Params)
-    },
-  {ok, PacketSize, Id} = mc_worker_logic:make_request(
-    Socket, NetModule, Db, [Request, ConfirmWrite]), % ordinary write request
-  RespFun = mc_worker_logic:get_resp_fun(Request, From),
-  UReqStor = ReqStor#{Id => RespFun},  % save function, which will be called on response
-  UState = need_hibernate(PacketSize, State#state{request_storage = UReqStor}),
-  {noreply, UState}.
-
-%% @private
 need_hibernate(Pack, State) when Pack < 64 -> State;  %no need in hibernate
 need_hibernate(_, State = #state{hibernate_timer = undefined}) ->
   TRef = erlang:send_after(1000, self(), hibernate),
   State#state{hibernate_timer = TRef};
 need_hibernate(_, State) -> State.  %timer already started
-
-%% @private
-get_query_selector(Query = #query{selector = Selector, sok_overriden = true}, CS) ->
-  {Query#'query'{slaveok = CS#conn_state.read_mode =:= slave_ok}, Selector};
-get_query_selector(Query = #query{selector = Selector, sok_overriden = false}, _) ->
-  {Query, Selector};
-get_query_selector(GetMore, _) -> {GetMore, {}}.
-
-%% @private
-get_write_concern(#{<<"writeConcern">> := N}) -> N;
-get_write_concern(Selector) when is_tuple(Selector) ->
-  bson:lookup(<<"writeConcern">>, Selector);
-get_write_concern(_) -> undefined.
 
 %% @private
 %% Parses proplist to record
@@ -265,13 +200,58 @@ get_set_opts_module(Options) ->
   end.
 
 %% @private
-get_database(#getmore{database = undefined}, ConnState) -> ConnState#conn_state.database;
-get_database(#query{database = undefined}, ConnState) -> ConnState#conn_state.database;
-get_database(#ensure_index{database = undefined}, ConnState) -> ConnState#conn_state.database;
 get_database(#op_msg_command{database = undefined}, ConnState) -> ConnState#conn_state.database;
 get_database(#op_msg_write_op{database = undefined}, ConnState) -> ConnState#conn_state.database;
-get_database(#getmore{database = DB}, _) -> DB;
-get_database(#query{database = DB}, _) -> DB;
-get_database(#ensure_index{database = DB}, _) -> DB;
 get_database(#op_msg_command{database = DB}, _) -> DB;
 get_database(#op_msg_write_op{database = DB}, _) -> DB.
+
+-ifdef(TEST).
+-include_lib("eunit/include/eunit.hrl").
+
+expired_request_test() ->
+  Request = #op_msg_command{command_doc = [{<<"ping">>, 1}]},
+  State = #state{},
+  Deadline = erlang:monotonic_time(millisecond),
+  From = {self(), make_ref()},
+  ?assertEqual({reply, request_expired, State}, handle_call({deadline, Deadline, Request}, From, State)),
+  Lease = atomics:new(1, []),
+  atomics:put(Lease, 1, 1),
+  Queued = {deadline, infinity, {leased, self(), Lease, Request}},
+  ?assertEqual({reply, lease_expired, State}, handle_call(Queued, From, State)).
+
+pending_cleanup_test() ->
+  {ok, _} = application:ensure_all_started(mongodb),
+  {ok, Listen} = gen_tcp:listen(0, [binary, {active, false}]),
+  {ok, Port} = inet:port(Listen),
+  {ok, Worker} = start_link([{port, Port}]),
+  {ok, Peer} = gen_tcp:accept(Listen, 1000),
+  Previous = application:get_env(mongodb, mc_worker_call_timeout),
+  Ping = fun() -> mc_worker_api:command(Worker, {<<"ping">>, 1}) end,
+  try
+    application:set_env(mongodb, mc_worker_call_timeout, 25),
+    ?assertExit({timeout, _}, Ping()),
+    {ok, _} = gen_tcp:recv(Peer, 0, 1000),
+    await_empty(Worker),
+    application:set_env(mongodb, mc_worker_call_timeout, infinity),
+    Caller = spawn(Ping),
+    {ok, _} = gen_tcp:recv(Peer, 0, 1000),
+    ?assertEqual(1, map_size((sys:get_state(Worker))#state.request_storage)),
+    exit(Caller, kill),
+    await_empty(Worker),
+    ?assertEqual({monitors, []}, process_info(Worker, monitors))
+  after
+    case Previous of
+      undefined -> application:unset_env(mongodb, mc_worker_call_timeout);
+      {ok, Value} -> application:set_env(mongodb, mc_worker_call_timeout, Value)
+    end,
+    gen_server:stop(Worker),
+    gen_tcp:close(Peer),
+    gen_tcp:close(Listen)
+  end.
+
+await_empty(Worker) ->
+  case map_size((sys:get_state(Worker))#state.request_storage) of
+    0 -> ok;
+    _ -> await_empty(Worker)
+  end.
+-endif.

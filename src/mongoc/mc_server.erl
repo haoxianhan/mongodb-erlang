@@ -13,7 +13,7 @@
 -include("mongoc.hrl").
 
 %% API
--export([start/4, get_pool/1, get_pool/2, update_ismaster/2, update_unknown/1]).
+-export([start/4, stop/1, request_check/1, get_pool/1, get_pool/2, update_ismaster/2, update_unknown/1]).
 
 %% gen_server callbacks
 -export([init/1,
@@ -47,6 +47,10 @@
 %%% API
 %%%===================================================================
 
+request_check(Pid) -> gen_server:cast(Pid, request_check).
+
+stop(Pid) -> gen_server:cast(Pid, stop).
+
 start(Topology, HostPort, Topts, Wopts) ->
   gen_server:start(?MODULE, [Topology, HostPort, Topts, Wopts], []).
 
@@ -78,9 +82,9 @@ init([Topology, Addr, TopologyOptions, Wopts]) ->
   }}.
 
 
-terminate(_Reason, #state{topology = Topology}) ->
-  mc_topology:drop_server(Topology, self()),
-  ok.
+terminate(_Reason, #state{monitor = Monitor, pool = Pool}) ->
+  mc_monitor:stop(Monitor),
+  mc_pool_sup:stop_pool(Pool).
 
 code_change(_OldVsn, State, _Extra) ->
   {ok, State}.
@@ -119,6 +123,11 @@ handle_call(get_pool, _From, State = #state{pool = Pid}) ->
 handle_call(_Request, _From, State) ->
   {reply, ok, State}.
 
+handle_cast(request_check, State = #state{monitor = Monitor}) ->
+  mc_monitor:next_loop(Monitor),
+  {noreply, State};
+handle_cast(stop, State) ->
+  {stop, normal, State};
 handle_cast(init_monitor, State) ->
   {ok, Pid} = init_monitor(State),
   {noreply, State#state{monitor = Pid}};
@@ -130,27 +139,19 @@ handle_cast({update_ismaster, Type, IsMaster}, State = #state{monitor = undefine
 handle_cast({update_ismaster, Type, IsMaster}, State = #state{monitor = Monitor}) ->
   mc_monitor:update_type(Monitor, Type),
   {noreply, State#state{type = Type, ismaster = IsMaster}};
-handle_cast({update_unknown}, State = #state{monitor = Monitor, pool = undefined}) ->
-  mc_monitor:update_type(Monitor, unknown),
-  {noreply, State#state{pool = undefined, type = unknown, ismaster = undefined}};
 handle_cast({update_unknown}, State = #state{monitor = Monitor, pool = Pool}) ->
-  erlang:unlink(Pool),
-  erlang:exit(Pool, kill),
+  mc_pool_sup:stop_pool(Pool),
   mc_monitor:update_type(Monitor, unknown),
   {noreply, State#state{pool = undefined, type = unknown, ismaster = undefined}};
 handle_cast(_Request, State) ->
   {noreply, State}.
 
-handle_info({'DOWN', MRef, _, _, Reason}, State = #state{topology_mref = MRef, monitor = Pid, pool = Pool}) ->
-  mc_pool_sup:stop_pool(Pool),
-  mc_monitor:stop(Pid),
+handle_info({'DOWN', MRef, _, _, Reason}, State = #state{topology_mref = MRef}) ->
   {stop, Reason, State};
 handle_info({'EXIT', Pid, _Reason}, State = #state{topology = Topology, pool = Pid}) ->
   gen_server:cast(Topology, {server_to_unknown, self()}),
   {noreply, State#state{pool = undefined}};
-handle_info({'EXIT', Pid, _Reason}, State = #state{monitor = Pid, pool = Pool}) ->
-  mc_pool_sup:stop_pool(Pool),
-  mc_monitor:stop(Pid),
+handle_info({'EXIT', Pid, _Reason}, State = #state{monitor = Pid}) ->
   {stop, normal, State};
 handle_info(_Info, State) ->
   {noreply, State}.
@@ -168,8 +169,20 @@ init_monitor(#state{topology = Topology, host = Host, port = Port, topology_opts
 init_pool(#state{host = Host, port = Port, pool_conf = Conf, worker_opts = Wopts}) ->
   WO = lists:append([{host, Host}, {port, Port}], Wopts),
   {ok, Child} = mc_pool_sup:start_pool(Conf, WO),
+  %% Poolboy traps exits and ignores unknown links, even if the owner is killed.
+  Owner = self(),
+  spawn(fun() -> watch_pool(Owner, Child) end),
   link(Child),
   Child.
+
+watch_pool(Owner, Pool) ->
+  OwnerRef = monitor(process, Owner),
+  PoolRef = monitor(process, Pool),
+  receive
+    {'DOWN', OwnerRef, process, _, _} -> mc_pool_sup:stop_pool(Pool);
+    {'DOWN', PoolRef, process, _, _} -> ok
+  after infinity -> ok
+  end.
 
 %% @private
 parse_seed(Addr) when is_binary(Addr) ->

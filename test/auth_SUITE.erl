@@ -29,7 +29,7 @@ init_per_suite(Config) ->
       gen_tcp:close(Socket),
       [{database, <<"test">>}, {auth_host, Host}, {auth_port, Port} | Config];
     {error, _} ->
-      ct:pal("MongoDB with auth not running on ~s:~p. Start with: ./scripts/start_mongo_auth.sh", [Host, Port]),
+      ct:pal("MongoDB with auth not running on ~s:~p. Start with: make compose-up", [Host, Port]),
       {skip, "MongoDB with authentication not available"}
   end.
 
@@ -48,6 +48,10 @@ end_per_testcase(_Case, _Config) ->
 
 %% Test that we can successfully connect with correct credentials
 test_successful_authentication(Config) ->
+  lists:foreach(fun(Mechanism) -> check_auth(Config, Mechanism) end,
+    [auto, scram_sha_256, scram_sha_1]).
+
+check_auth(Config, Mechanism) ->
   Database = ?config(database, Config),
   Host = ?config(auth_host, Config),
   Port = ?config(auth_port, Config),
@@ -56,6 +60,7 @@ test_successful_authentication(Config) ->
   {ok, Conn} = mc_worker_api:connect([
     {database, Database},
     {auth_source, Database},
+    {auth_mechanism, Mechanism},
     {login, <<"testuser">>},
     {password, <<"testpass">>},
     {host, Host},
@@ -90,7 +95,7 @@ test_failed_authentication_wrong_password(Config) ->
   end,
   
   %% Should fail with authentication error
-  ?assertMatch({'EXIT', {<<"Can't pass authentication">>, _}}, Result),
+  ?assertMatch({'EXIT', {{error, {op_msg_response, #{<<"code">> := 18}}}, _}}, Result),
   ok.
 
 %% Test that authentication fails with wrong username
@@ -114,7 +119,7 @@ test_failed_authentication_wrong_user(Config) ->
   end,
   
   %% Should fail with authentication error
-  ?assertMatch({'EXIT', {<<"Can't pass authentication">>, _}}, Result),
+  ?assertMatch({'EXIT', {{error, {op_msg_response, #{<<"code">> := 18}}}, _}}, Result),
   ok.
 
 %% Test that we can perform database operations with authentication
