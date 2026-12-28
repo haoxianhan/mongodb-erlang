@@ -318,7 +318,7 @@ Supported `rp_mode` values: `primary`, `primaryPreferred`, `secondary`, `seconda
 ```bash
 make test-unit   # Runs EUnit and Common Test unit suites (test/unit.spec)
 make check       # Runs compile, xref, dialyzer, and Elvis lint
-make docs        # Generates HTML documentation with rebar3_ex_doc into doc/
+make docs        # Generates HTML documentation with rebar3_ex_doc into _build/ex_doc/
 ```
 
 ### Integration Tests with Docker Compose

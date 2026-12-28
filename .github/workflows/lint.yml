@@ -52,4 +52,8 @@ jobs:
           curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ARCHIVE}" -o "/tmp/${ARCHIVE}"
           echo "${ACTIONLINT_SHA256}  /tmp/${ARCHIVE}" | sha256sum -c -
           tar -xzf "/tmp/${ARCHIVE}" -C /tmp actionlint
-          /tmp/actionlint -shellcheck="$(command -v shellcheck)" .github/workflows/*.yml
+          # GitHub Actions supports concurrency.queue: max, but actionlint 1.7.12 schema lags behind.
+          /tmp/actionlint \
+            -shellcheck="$(command -v shellcheck)" \
+            -ignore 'unexpected key "queue" for "concurrency" section' \
+            .github/workflows/*.yml

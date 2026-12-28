@@ -58,7 +58,7 @@ MONGO_IMAGE=mongo:7.0 make compose-up
 
 ### API Documentation
 
-Generate local HTML documentation into `doc/` with `rebar3_ex_doc`:
+Generate local HTML documentation into `_build/ex_doc/` with `rebar3_ex_doc`:
 
 ```bash
 make docs
