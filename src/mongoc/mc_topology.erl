@@ -148,8 +148,8 @@ handle_cast({server_to_unknown, Server}, State) ->
   NState = handle_server_to_unknown(Server, State),
   {noreply, NState};
 handle_cast({drop_server, Pid}, State = #topology_state{servers = Tab}) ->
-  ets:delete(Tab, Pid),
-  {noreply, State};
+  mc_topology_logics:remove_server(Tab, Pid),
+  {noreply, mc_topology_logics:refresh_type(State)};
 handle_cast(update_topology, State = #topology_state{servers = Tab}) ->
   ets:foldl(
     fun(E, Acc) ->
@@ -165,7 +165,7 @@ handle_info({'DOWN', MRef, _, _, _}, State = #topology_state{topology_opts = Top
     [[Pid, Host]] ->
       true = ets:delete(Tab, Pid),
       mc_topology_logics:init_seeds([Host], Tab, Topts, Wopts),
-      {noreply, State};
+      {noreply, mc_topology_logics:refresh_type(State)};
     [] ->
       {noreply, State}
   end;
@@ -187,21 +187,23 @@ try_register(Options) ->
 
 %% @private
 handle_server_to_unknown(Server, #topology_state{servers = Tab} = State) ->
-  [Saved] = ets:select(Tab, [{#mc_server{pid = Server, _ = '_'}, [], ['$_']}]),
-  ToUpdate = #mc_server{
-    pid = Saved#mc_server.pid,
-    mref = Saved#mc_server.mref,
-    host = Saved#mc_server.host,
-    type = unknown
-  },
-  ets:insert(Tab, ToUpdate),
-  mc_server:update_unknown(ToUpdate#mc_server.pid),
-  mc_topology_logics:update_topology_state(ToUpdate, State).
+  case ets:lookup(Tab, Server) of
+    [] -> State;
+    [Saved] ->
+      Unknown = Saved#mc_server{type = unknown, ismaster = undefined, rtt = undefined},
+      ets:insert(Tab, Unknown),
+      mc_server:update_unknown(Server),
+      mc_topology_logics:update_topology_state(Unknown, State)
+  end.
 
-%% @private
 parse_ismaster(Server, IsMaster, RTT, State = #topology_state{servers = Tab}) ->
+  case ets:lookup(Tab, Server) of
+    [] -> State;
+    [Saved] -> apply_ismaster(Saved, IsMaster, RTT, State)
+  end.
+
+apply_ismaster(Saved, IsMaster, RTT, State = #topology_state{servers = Tab}) ->
   SType = server_type(IsMaster),
-  [Saved] = ets:select(Tab, [{#mc_server{pid = Server, _ = '_'}, [], ['$_']}]),
   {OldRTT, NRTT} = parse_rtt(Saved#mc_server.old_rtt, Saved#mc_server.rtt, RTT),
   ToUpdate = Saved#mc_server{
     type = SType,

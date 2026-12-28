@@ -19,10 +19,10 @@
 -define(NOT_MAX(E, M), E =/= undefined, M =/= undefined, E < M).
 
 %% API
--export([update_topology_state/2, init_seeds/4, init_seeds/1]).
+-export([update_topology_state/2, init_seeds/4, init_seeds/1, remove_server/2, refresh_type/1]).
 
 update_topology_state(#mc_server{type = SType, pid = Pid}, State = #topology_state{type = sharded}) when ?NON_SHARDED(SType) -> %% SHARDED
-  exit(Pid, normal),
+  remove_server(State#topology_state.servers, Pid),
   State;
 update_topology_state(_, State = #topology_state{type = sharded}) ->
   State;
@@ -33,7 +33,7 @@ update_topology_state(#mc_server{type = rsGhost}, State = #topology_state{type =
 update_topology_state(#mc_server{type = standalone}, State = #topology_state{type = unknown, seeds = Seeds}) when length(Seeds) =< 1 ->
   State#topology_state{type = standalone};
 update_topology_state(#mc_server{type = standalone, pid = Pid}, State = #topology_state{type = unknown}) ->
-  exit(Pid, normal),
+  remove_server(State#topology_state.servers, Pid),
   State;
 update_topology_state(#mc_server{type = mongos}, State = #topology_state{type = unknown}) ->
   State#topology_state{type = sharded};
@@ -48,11 +48,11 @@ update_topology_state(
   set_possible_primary(Tab, Primary),
   State#topology_state{type = checkIfHasPrimary(Tab), setName = SetName};
 update_topology_state(#mc_server{type = SType, pid = Pid}, State = #topology_state{type = unknown}) when ?SEC_ARB_OTH(SType) ->
-  exit(Pid, normal),
+  remove_server(State#topology_state.servers, Pid),
   State;
 update_topology_state(#mc_server{type = SType, pid = Pid},
     State = #topology_state{type = replicaSetNoPrimary}) when ?STAL_MONGS(SType) ->  %% REPLICASETNOPRIMARY
-  exit(Pid, normal),
+  remove_server(State#topology_state.servers, Pid),
   State;
 update_topology_state(Server = #mc_server{type = SType, setName = SetName},
     State = #topology_state{type = replicaSetNoPrimary, setName = SetName}) when ?SEC_ARB_OTH(SType) ->
@@ -65,14 +65,14 @@ update_topology_state(
   set_possible_primary(Tab, Primary),
   State#topology_state{setName = SetName};
 update_topology_state(#mc_server{type = SType, pid = Pid}, State = #topology_state{type = replicaSetNoPrimary}) when ?SEC_ARB_OTH(SType) ->
-  exit(Pid, normal),
+  remove_server(State#topology_state.servers, Pid),
   State;
 update_topology_state(#mc_server{type = SType},
     State = #topology_state{type = replicaSetWithPrimary, servers = Tab}) when ?UNKN_GHST(SType) -> %% REPLICASETWITHPRIMARY
   State#topology_state{type = checkIfHasPrimary(Tab)};
 update_topology_state(#mc_server{type = SType, pid = Pid},
     State = #topology_state{type = replicaSetWithPrimary, servers = Tab}) when ?STAL_MONGS(SType) ->
-  exit(Pid, normal),
+  remove_server(State#topology_state.servers, Pid),
   State#topology_state{type = checkIfHasPrimary(Tab)};
 update_topology_state(
     #mc_server{type = SType, setName = SetName, primary = Primary},
@@ -82,13 +82,13 @@ update_topology_state(
 update_topology_state(
     #mc_server{type = SType, pid = Pid},
     State = #topology_state{type = replicaSetWithPrimary, servers = Tab}) when ?SEC_ARB_OTH(SType) ->
-  exit(Pid, normal),
+  remove_server(State#topology_state.servers, Pid),
   State#topology_state{type = checkIfHasPrimary(Tab)};
 update_topology_state(Server = #mc_server{type = rsPrimary, setName = SetName}, State = #topology_state{setName = SetName}) -> %% REPLICASETWITHPRIMARY
   update_topology_state(Server, State#topology_state{setName = undefined});
-update_topology_state(#mc_server{type = rsPrimary, electionId = ElectionId, host = Host, pid = Pid},
+update_topology_state(#mc_server{type = rsPrimary, electionId = ElectionId, pid = Pid},
     State = #topology_state{setName = undefined, maxElectionId = MaxElectionId, servers = Tab}) when ?NOT_MAX(ElectionId, MaxElectionId) ->
-  ets:insert(Tab, #mc_server{pid = Pid, host = Host, type = unknown}),
+  ets:update_element(Tab, Pid, {#mc_server.type, unknown}),
   State#topology_state{type = checkIfHasPrimary(Tab)};
 update_topology_state(
     #mc_server{type = rsPrimary, setName = SetName, electionId = ElectionId, hosts = Hosts, arbiters = Arbiters, passives = Passives},
@@ -97,10 +97,9 @@ update_topology_state(
   init_seeds(HostsList, Tab, Topts, Wopts),
   stop_servers_not_in_list(HostsList, Tab),
   State#topology_state{setName = SetName, maxElectionId = ElectionId, type = checkIfHasPrimary(Tab)};
-update_topology_state(#mc_server{type = rsPrimary, pid = Pid, host = Host, setName = SSetName},
+update_topology_state(#mc_server{type = rsPrimary, pid = Pid, setName = SSetName},
     State = #topology_state{setName = CSetName, servers = Tab}) when SSetName =/= CSetName ->
-  ets:insert(Tab, #mc_server{pid = Pid, host = Host, type = deleted}),
-  exit(Pid, normal),
+  remove_server(State#topology_state.servers, Pid),
   State#topology_state{type = checkIfHasPrimary(Tab)};
 update_topology_state(_, State) ->
   State.
@@ -152,10 +151,21 @@ stop_servers_not_in_list(HostsList, Tab) ->
     fun(E, Acc) ->
       case lists:member(E#mc_server.host, HostsList) of
         false ->
-          ets:insert(Tab, E#mc_server{type = deleted}),
-          unlink(E#mc_server.pid),
-          exit(E#mc_server.pid, normal),
+          remove_server(Tab, E#mc_server.pid),
           [E#mc_server.host | Acc];
         true -> Acc
       end
     end, [], Tab).
+
+refresh_type(#topology_state{type = Type, servers = Tab} = State)
+    when Type =:= replicaSetWithPrimary; Type =:= replicaSetNoPrimary ->
+  State#topology_state{type = checkIfHasPrimary(Tab)};
+refresh_type(State) -> State.
+
+remove_server(Tab, Pid) ->
+  case ets:take(Tab, Pid) of
+    [#mc_server{mref = Ref}] ->
+      is_reference(Ref) andalso erlang:demonitor(Ref, [flush]),
+      mc_server:stop(Pid);
+    [] -> ok
+  end.
