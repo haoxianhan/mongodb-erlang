@@ -6,6 +6,19 @@
 -include("mongo_types.hrl").
 -include("mongo_protocol.hrl").
 
+-export_type([
+  batchsize/0,
+  connection/0,
+  cursorid/0,
+  database/0,
+  modifier/0,
+  projector/0,
+  read_mode/0,
+  selector/0,
+  skip/0,
+  write_mode/0
+]).
+
 -export([
   connect/0,
   connect/1,
