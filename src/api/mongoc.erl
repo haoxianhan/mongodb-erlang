@@ -59,7 +59,10 @@ transaction(Topology, Transaction, Options) ->
 transaction(Topology, Transaction, Options, Timeout) ->
   case mc_topology:get_pool(Topology, Options) of
     {ok, Pool = #{pool := C}} ->
-      try poolboy:transaction(C, fun(Worker) -> Transaction(Pool#{pool => Worker}) end, Timeout)
+      Run = fun(Worker) ->
+        mc_cursor:with_pool(C, Worker, fun() -> Transaction(Pool#{pool => Worker}) end)
+      end,
+      try poolboy:transaction(C, Run, Timeout)
       catch
         error:not_master ->
           mc_topology:update_topology(Topology),

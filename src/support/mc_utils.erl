@@ -58,10 +58,7 @@ value_to_binary(_Value) ->
   <<>>.
 
 get_timeout() ->
-  case application:get_env(mc_worker_call_timeout) of
-    {ok, Time} -> Time;
-    undefined -> infinity
-  end.
+  application:get_env(mongodb, mc_worker_call_timeout, infinity).
 
 pw_hash(Username, Password) ->
   bson:utf8(binary_to_hexstr(crypto:hash(md5, [Username, <<":mongo:">>, Password]))).

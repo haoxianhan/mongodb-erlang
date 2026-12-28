@@ -12,6 +12,7 @@ all() ->
     count_test,
     find_one_test,
     find_test,
+    overflow_cursor_test,
     upsert_and_update_test
   ].
 
@@ -41,17 +42,21 @@ init_per_testcase(Case, Config) ->
   end,
   
   Seed = mc_test_utils:mongo_seed(),
+  PoolOpts = case Case of
+    overflow_cursor_test -> [{pool_size, 0}, {max_overflow, 1}, {overflow_ttl, 0}];
+    _ -> [{pool_size, 1}, {max_overflow, 0}]
+  end,
   %% Now connect with the pool using the appropriate auth settings
   {ok, Pid} = case UseAuth of
     true ->
       ct:log("Connecting with authentication"),
       mongo_api:connect(single, [Seed],
-        [{pool_size, 1}, {max_overflow, 0}], 
+        PoolOpts,
         [{database, Database}, {login, <<"user">>}, {password, <<"test">>}]);
     false ->
       ct:log("Connecting without authentication"),
       mongo_api:connect(single, [Seed],
-        [{pool_size, 1}, {max_overflow, 0}], [{database, Database}])
+        PoolOpts, [{database, Database}])
   end,
   [{connection, Pid}, {collection, mc_test_utils:collection(?MODULE, Case)} | Config].
 
@@ -198,3 +203,22 @@ upsert_and_update_test(Config) ->
     <<"tags">> := ["coats", "outerwear", "clothing"],
     <<"ratings">> := [#{<<"by">> := "ijk", <<"rating">> := 4}]}] = mc_cursor:rest(Cursor1),
   Config.
+
+overflow_cursor_test(Config) ->
+  Topology = ?config(connection, Config),
+  Coll = ?config(collection, Config),
+  {{true, _}, _} = mongo_api:insert(Topology, Coll, [#{i => I} || I <- lists:seq(1, 5)]),
+  {ok, Cursor} = mongo_api:find(Topology, Coll, #{}, #{}, 0, 2),
+  {ok, #{pool := Pool}} = mc_topology:get_pool(Topology),
+  %% A synchronous status call orders the overflow checkin before getMore.
+  {_, 0, 0, 0} = poolboy:status(Pool),
+  ?assertEqual(5, length(mc_cursor:rest(Cursor))),
+  Docs = mongoc:transaction(Topology, fun(#{pool := Worker}) ->
+    {ok, Inside} = mc_worker_api:find(Worker, Coll, #{}, #{batchsize => 2}),
+    mc_cursor:rest(Inside)
+  end),
+  ?assertEqual(5, length(Docs)),
+  {ok, Partial} = mongo_api:find(Topology, Coll, #{}, #{}, 0, 2),
+  Ref = monitor(process, Partial),
+  mc_cursor:close(Partial),
+  receive {'DOWN', Ref, process, Partial, normal} -> ok after 5000 -> error(close_timeout) end.

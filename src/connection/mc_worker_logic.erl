@@ -12,7 +12,7 @@
 -include("mongo_protocol.hrl").
 
 %% API
--export([decode_responses/1, process_responses/2, connect/1]).
+-export([decode_responses/1, process_responses/2, cancel_watch/2, connect/1]).
 -export([make_request/4, get_resp_fun/2]).
 
 
@@ -49,7 +49,8 @@ process_responses(Responses, RequestStorage) ->
       case maps:find(Id, UReqStor) of
         error ->
           UReqStor;
-        {ok, Fun} ->
+        {ok, {Ref, Timer, Fun}} ->
+          cancel_watch(Ref, Timer),
           UpdReqStor = maps:remove(Id, UReqStor),
           try Fun(Response) % call on-response function
           catch _:_ -> ok
@@ -57,6 +58,13 @@ process_responses(Responses, RequestStorage) ->
           UpdReqStor
       end
     end, RequestStorage, Responses).
+
+cancel_watch(Ref, Timer) ->
+  erlang:demonitor(Ref, [flush]),
+  case Timer of
+    undefined -> ok;
+    _ -> erlang:cancel_timer(Timer)
+  end.
 
 %% @private
 -spec encode_request(mc_worker_api:database(), mongo_protocol:message()) -> {iodata(), pos_integer()}.

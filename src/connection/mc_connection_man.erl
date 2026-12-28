@@ -18,7 +18,7 @@
 -define(UNAUTHORIZED_ERROR(C), C =:= 13; C =:= 10057; C =:= 16550).
 
 %% API
--export([request_worker/2, process_reply/2]).
+-export([request_worker/2, request_leased/4, process_reply/2]).
 -export([read/2, read/3]).
 -export([op_msg/2, op_msg_read_one/2, op_msg_raw_result/2]).
 -export([command/2, command/3, database_command/3, database_command/4]).
@@ -43,7 +43,7 @@ read(Connection, Request = #'op_msg_command'{database = DB, command_doc = ([{_, 
   read(Connection, Request, Collection, BatchSize, DB).
 
 read(Connection, Request, Collection, BatchSize, DB) ->
-  Response = gen_server:call(Connection, Request, mc_utils:get_timeout()),
+  Response = call_worker(Connection, Request),
   case reply(Response) of
     {_, []} ->
       [];
@@ -179,8 +179,27 @@ database_command(Connection, Database, Command, IsSlaveOk) ->
 
 -spec request_worker(pid(), mongo_protocol:message()) -> ok | {non_neg_integer(), [map()]} | map().
 request_worker(Connection, Request) ->  %request to worker
+  reply(call_worker(Connection, Request)).
+
+request_leased(Worker, Owner, Lease, Request) ->
+  case call_worker(Worker, {leased, Owner, Lease, Request}) of
+    lease_expired -> lease_expired;
+    Response -> reply(Response)
+  end.
+
+%% Capture the deadline once, before queueing, even if configuration changes
+%% while the worker is handling another request.
+call_worker(Connection, Request) ->
   Timeout = mc_utils:get_timeout(),
-  reply(gen_server:call(Connection, Request, Timeout)).
+  Deadline = case Timeout of
+    infinity -> infinity;
+    MS -> erlang:monotonic_time(millisecond) + MS
+  end,
+  Call = {deadline, Deadline, Request},
+  case gen_server:call(Connection, Call, Timeout) of
+    request_expired -> exit({timeout, {gen_server, call, [Connection, Call, Timeout]}});
+    Response -> Response
+  end.
 
 -spec process_reply(map(), mc_worker_api:selector()) -> {boolean(), map()}.
 process_reply(Doc = #{<<"ok">> := N}, _) when is_number(N) ->   %command succeed | failed
@@ -193,8 +212,7 @@ op_msg(Connection, OpMsg) ->
   process_reply(Doc, OpMsg).
 
 op_msg_read_one(Connection, OpMsg) ->
-  Timeout = mc_utils:get_timeout(),
-  Response = gen_server:call(Connection, OpMsg, Timeout),
+  Response = call_worker(Connection, OpMsg),
   case Response of
     #op_msg_response{response_doc =
     #{<<"ok">> := 1.0,
@@ -213,8 +231,7 @@ op_msg_read_one(Connection, OpMsg) ->
   end.
 
 op_msg_raw_result(Connection, OpMsg) ->
-  Timeout = mc_utils:get_timeout(),
-  FromServer = gen_server:call(Connection, OpMsg, Timeout),
+  FromServer = call_worker(Connection, OpMsg),
   case FromServer of
     #op_msg_response{response_doc =
     (#{<<"ok">> := 1.0} = Res)} ->

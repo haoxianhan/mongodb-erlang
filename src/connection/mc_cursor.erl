@@ -15,6 +15,7 @@
 ]).
 
 -export([
+  with_pool/3,
   start_link/5,
   start_link/6
 ]).
@@ -32,7 +33,7 @@
 -dialyzer({no_match, handle_call/3}).
 
 -record(state, {
-  connection :: mc_worker_api:connection(),
+  connection :: mc_worker_api:connection() | atom() | {pid(), pid(), pid(), atomics:atomics_ref()},
   collection :: colldb(),
   cursor :: integer(),
   batchsize :: integer(),
@@ -122,10 +123,26 @@ map(Fun, Cursor, Max) ->
 close(Cursor) ->
   gen_server:cast(Cursor, halt).
 
+%% The callback receives a bare worker PID. A cursor consumed inside the
+%% callback must reuse the checkout to avoid blocking on a size-one pool.
+with_pool(Pool, Worker, Fun) ->
+  Key = {?MODULE, Worker},
+  Lease = atomics:new(1, []),
+  put(Key, {Pool, Lease}),
+  try Fun()
+  after
+    atomics:put(Lease, 1, 1),
+    erase(Key)
+  end.
+
 start_link(Connection, Collection, Cursor, BatchSize, Batch) ->
-  gen_server:start_link(?MODULE, [self(), Connection, Collection, Cursor, BatchSize, Batch,undefined], []).
+  start_link(Connection, Collection, Cursor, BatchSize, Batch, undefined).
 start_link(Connection, Collection, Cursor, BatchSize, Batch, DB) ->
-  gen_server:start_link(?MODULE, [self(), Connection, Collection, Cursor, BatchSize, Batch,DB], []).
+  Route = case get({?MODULE, Connection}) of
+    undefined -> Connection;
+    {Pool, Lease} -> {Connection, Pool, self(), Lease}
+  end,
+  gen_server:start_link(?MODULE, [self(), Route, Collection, Cursor, BatchSize, Batch, DB], []).
 
 
 %% @hidden
@@ -183,7 +200,35 @@ handle_info(_, State) ->
 %% @hidden
 terminate(_, #state{cursor = 0}) -> ok;
 terminate(_, #state{connection = Connection} = State) ->
-  mc_connection_man:request_worker(Connection, kill_command(State)).
+  try request(Connection, kill_command(State), 5000) of
+    _ -> ok
+  catch
+    _:_ -> ok
+  end.
+
+request({Worker, Pool, Owner, Lease}, Command, Timeout) ->
+  Result = case is_process_alive(Owner) andalso atomics:get(Lease, 1) =:= 0 of
+    true -> leased_request(Worker, Owner, Lease, Command);
+    false -> lease_expired
+  end,
+  case Result of
+    lease_expired -> poolboy:transaction(Pool, fun(Pid) -> request(Pid, Command, Timeout) end, Timeout);
+    _ -> Result
+  end;
+request(Connection, Command, _) ->
+  mc_connection_man:request_worker(Connection, Command).
+
+%% An overflow worker may disappear on checkin before it sees the lease.
+%% Only cleanup is safe to repeat after an ambiguous transport failure.
+leased_request(Worker, Owner, Lease, Command) ->
+  try mc_connection_man:request_leased(Worker, Owner, Lease, Command)
+  catch
+    exit:Reason:Stack ->
+      case Command#op_msg_command.command_doc of
+        [{<<"killCursors">>, _} | _] -> lease_expired;
+        _ -> erlang:raise(exit, Reason, Stack)
+      end
+  end.
 
 kill_command(#state{database = DB, collection = Collection, cursor = Cursor}) ->
   #op_msg_command{database = DB, command_doc = [{<<"killCursors">>, Collection}, {<<"cursors">>, [Cursor]}]}.
@@ -198,7 +243,7 @@ next_i(#state{batch = [Doc | Rest]} = State, _Timeout) ->
 next_i(#state{batch = [], cursor = 0} = State, _Timeout) ->
   {{}, State};
 next_i(#state{batch = [], connection = Connection} = State, Timeout) ->
-  Result = mc_connection_man:request_worker(Connection, get_more(State)),
+  Result = request(Connection, get_more(State), Timeout),
   case Result of
     #{<<"cursor">>:=#{<<"id">>:=NewCursorId,<<"nextBatch">>:=Batch},<<"ok">>:=1.0} ->
       next_i(State#state{cursor = NewCursorId, batch = Batch}, Timeout);
@@ -233,6 +278,34 @@ get_more(#state{database = DB, collection = Coll, cursor = Id, batchsize = Size}
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
+
+pooled_cleanup_test() ->
+  Parent = self(),
+  Pool = spawn_link(fun() ->
+    receive {'$gen_call', Checkout, {checkout, _, true}} -> gen_server:reply(Checkout, self())
+    after 1000 -> error(missing_checkout) end,
+    receive
+      {'$gen_call', From, {deadline, _, #op_msg_command{command_doc = [{<<"killCursors">>, _} | _]}}} ->
+        gen_server:reply(From, #op_msg_response{response_doc = #{<<"ok">> => 0, <<"code">> => 13435}})
+    after 1000 -> error(missing_kill)
+    end,
+    receive {'$gen_cast', {checkin, _}} -> Parent ! checked_in
+    after 1000 -> error(missing_checkin) end,
+    receive stop -> ok after 5000 -> ok end
+  end),
+  Owner = spawn(fun() -> receive stop -> ok after 5000 -> ok end end),
+  Ref = monitor(process, Owner),
+  exit(Owner, kill),
+  receive {'DOWN', Ref, process, Owner, killed} -> ok after 1000 -> error(owner_alive) end,
+  Route = {self(), Pool, Owner, atomics:new(1, [])},
+  State = #state{connection = Route, collection = <<"items">>, cursor = 42, batch = [], batchsize = 1},
+  try
+    ?assertEqual(ok, terminate(normal, State)),
+    receive checked_in -> ok after 1000 -> error(missing_checkin) end,
+    ?assertExit({timeout, {gen_server, call, [Pool, {checkout, _, true}, 0]}}, next_i(State, 0))
+  after
+    Pool ! stop
+  end.
 
 cursor_namespace_test() ->
   DB = <<"other">>,
