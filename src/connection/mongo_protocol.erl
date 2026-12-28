@@ -110,7 +110,7 @@ put_message(Db, #op_msg_command{} = OpMsg, _RequestId) ->
     error:Reason:Stacktrace ->
       ?LOG_ERROR("put_message failed for op_msg_command:~nOpMsg: ~p~nReason: ~p~nStacktrace: ~p",
                  [OpMsg, Reason, Stacktrace],
-                 #{domain => [mongodb, protocol]}),
+                 #{component => mongodb, subsystem => protocol}),
       error({put_message_failed, Reason, OpMsg})
   end.
 

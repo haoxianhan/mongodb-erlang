@@ -63,19 +63,19 @@ transaction(Topology, Transaction, Options, Timeout) ->
       catch
         error:not_master ->
           mc_topology:update_topology(Topology),
-          ?LOG_ERROR("transaction error:~p reason:~p", [error, not_master], #{domain => [mongodb, mongoc]}),
+          ?LOG_ERROR("transaction error:~p reason:~p", [error, not_master], #{component => mongodb, subsystem => mongoc}),
           {error, not_master};
         error:{bad_query, {not_master, _}} ->
           mc_topology:update_topology(Topology),
-          ?LOG_ERROR("transaction error:~p reason:~p", [error, not_master], #{domain => [mongodb, mongoc]}),
+          ?LOG_ERROR("transaction error:~p reason:~p", [error, not_master], #{component => mongodb, subsystem => mongoc}),
           {error, not_master};
         E:R ->
           mc_topology:update_topology(Topology),
-          ?LOG_ERROR("transaction error:~p reason:~p", [E, R], #{domain => [mongodb, mongoc]}),
+          ?LOG_ERROR("transaction error:~p reason:~p", [E, R], #{component => mongodb, subsystem => mongoc}),
           {error, R}
       end;
     Error ->
-      ?LOG_ERROR("mc_topology get_pool error:~p", [Error], #{domain => [mongodb, mongoc]}),
+      ?LOG_ERROR("mc_topology get_pool error:~p", [Error], #{component => mongodb, subsystem => mongoc}),
       Error
   end.
 
