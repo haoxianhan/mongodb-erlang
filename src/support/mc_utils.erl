@@ -20,7 +20,6 @@
   get_timeout/0,
   encode_name/1,
   random_nonce/1,
-  hmac/2,
   is_proplist/1,
   to_binary/1,
   get_srv_seeds/1]).
@@ -40,8 +39,8 @@ is_proplist(List) ->
 
 -spec encode_name(binary()) -> binary().
 encode_name(Name) ->
-  Comma = re:replace(Name, <<"=">>, <<"=3D">>, [{return, binary}]),
-  re:replace(Comma, <<",">>, <<"=2C">>, [{return, binary}]).
+  Comma = binary:replace(Name, <<"=">>, <<"=3D">>, [global]),
+  binary:replace(Comma, <<",">>, <<"=2C">>, [global]).
 
 -spec random_nonce(integer()) -> binary().
 random_nonce(TextLength) ->
@@ -63,8 +62,6 @@ get_timeout() ->
     {ok, Time} -> Time;
     undefined -> infinity
   end.
-
-hmac(One, Two) -> crypto:mac(hmac, sha, One, Two).
 
 pw_hash(Username, Password) ->
   bson:utf8(binary_to_hexstr(crypto:hash(md5, [Username, <<":mongo:">>, Password]))).

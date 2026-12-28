@@ -166,9 +166,6 @@ test_authentication_failure(_Config) ->
       %% Connection succeeded (maybe auth not required on this MongoDB instance)
       mc_worker_api:disconnect(Conn),
       ok;
-    {<<"Can't pass authentication">>, _} ->
-      %% Auth failed with exception (current behavior)
-      ok;
     {'EXIT', _} ->
       %% Auth failed with exit
       ok

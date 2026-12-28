@@ -72,6 +72,17 @@ connect() ->
 -spec connect(args()) -> {ok, pid()}.
 connect(Args) ->  % TODO args as map
   {ok, Connection} = mc_worker:start_link(Args),
+  try
+    authenticate(Connection, Args),
+    {ok, Connection}
+  catch
+    Class:Reason:Stacktrace ->
+      unlink(Connection),
+      mc_worker:disconnect(Connection),
+      erlang:raise(Class, Reason, Stacktrace)
+  end.
+
+authenticate(Connection, Args) ->
   Login = mc_utils:get_value(login, Args),
   Password = mc_utils:get_value(password, Args),
   case (Login /= undefined) and (Password /= undefined) of
@@ -82,10 +93,10 @@ connect(Args) ->  % TODO args as map
         true -> atom_to_binary(AuthSourceRaw, utf8);
         false -> AuthSourceRaw
       end,
-      mc_auth_logic:auth(Connection, scram_sha_1, AuthSource, Login, Password);
+      Mechanism = mc_utils:get_value(auth_mechanism, Args, auto),
+      mc_auth_logic:auth(Connection, Mechanism, AuthSource, Login, Password);
     false -> ok
-  end,
-  {ok, Connection}.
+  end.
 
 -spec disconnect(pid()) -> ok.
 disconnect(Connection) ->
@@ -435,11 +446,11 @@ count(Cmd = #{connection := Connection, collection := Collection, selector := Se
 %% @doc Create index on collection according to given spec.
 %%      The key specification is a bson documents with the following fields:
 %%      IndexSpec      :: bson document, for e.g. {field, 1, other, -1, location, 2d}, <strong>required</strong>
--spec ensure_index(pid(), colldb(), bson:document()) -> ok | {error, any()}.
+-spec ensure_index(pid(), colldb(), bson:document()) -> ok.
 ensure_index(Connection, Coll, IndexSpec) ->
   ensure_index(Connection, Coll, IndexSpec, undefined).
 
--spec ensure_index(pid(), colldb(), bson:document(), database()) -> ok | {error, any()}.
+-spec ensure_index(pid(), colldb(), bson:document(), database()) -> ok.
 ensure_index(Connection, Coll, IndexSpec, DB) ->
   %% MongoDB createIndexes command requires indexes to be an array
   {true, _} = command(DB, Connection, {<<"createIndexes">>, Coll, <<"indexes">>, [IndexSpec]}),

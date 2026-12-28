@@ -39,7 +39,7 @@ buildinfo_auth_regression_test(Config) ->
     exit:Reason -> {'EXIT', Reason};
     throw:Reason -> Reason
   end,
-  ?assertMatch({'EXIT', {<<"Can't pass authentication">>, _}}, Result),
+  ?assertMatch({'EXIT', {{error, {op_msg_response, #{<<"code">> := 18}}}, _}}, Result),
   ?assertNot(is_buildinfo_auth_error(Result)),
   ok.
 

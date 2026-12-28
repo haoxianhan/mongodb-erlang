@@ -23,6 +23,8 @@
 -type args() :: [arg()].
 -type arg() :: {database, database()}
 | {login, binary()}
+| {auth_source, database()}
+| {auth_mechanism, auto | scram_sha_256 | scram_sha_1 | binary()}
 | {password, binary()}
 | {w_mode, write_mode()}
 | {r_mode, read_mode()}

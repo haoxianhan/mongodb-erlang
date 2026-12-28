@@ -90,8 +90,9 @@ Common connection options:
 | `{port, integer()}` | `27017` | Server port. |
 | `{srv, string() \| binary()}` | `undefined` | DNS SRV seed hostname (`_mongodb._tcp.<host>`). |
 | `{database, binary()}` | `<<"test">>` | Default working database. |
-| `{login, binary()}` | `undefined` | Username for authentication (`SCRAM-SHA-1`). |
+| `{login, binary()}` | `undefined` | Username for SCRAM authentication. |
 | `{password, binary()}` | `undefined` | Password for authentication. |
+| `{auth_mechanism, Mechanism}` | `auto` | Negotiate with `hello` for `auth_source.login`, preferring SCRAM-SHA-256 and falling back to SCRAM-SHA-1 when absent. To pin a mechanism, use `scram_sha_256`, `scram_sha_1`, `<<"SCRAM-SHA-256">>` or `<<"SCRAM-SHA-1">>`. |
 | `{auth_source, binary() \| atom()}` | `<<"admin">>` | Authentication database for SASL commands. |
 | `{ssl, boolean()}` | `false` | Enable TLS via `ssl`. |
 | `{ssl_opts, proplists:proplist()}` | `[]` | Options passed to `ssl:connect/4`. |

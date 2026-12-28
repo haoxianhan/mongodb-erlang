@@ -11,104 +11,102 @@
 
 -include("mongo_protocol.hrl").
 
+-export([auth/5]).
 -ifdef(TEST).
--export([compose_first_message/2, compose_second_message/5]).
+-export([compose_first_message/2, compose_second_message/6, verify_signature/2]).
 -endif.
 
--define(RANDOM_LENGTH, 24).
-%% API
--export([auth/5]).
+-define(SHA256, <<"SCRAM-SHA-256">>).
+-define(SHA1, <<"SCRAM-SHA-1">>).
 
-auth(Connection, scram_sha_1, Database, Login, Password) ->
-  try
-    scram_first_step(Connection, Database, Login, Password)
-  catch
-    _:_ ->
-      erlang:error(<<"Can't pass authentication">>)
+-spec auth(pid(), auto | scram_sha_256 | scram_sha_1 | binary(), binary(), binary(), binary()) -> true.
+auth(Connection, Mechanism, Database, Login, Password) ->
+  Hash = mechanism(Mechanism, Connection, Database, Login),
+  Nonce = mc_utils:random_nonce(24),
+  First = compose_first_message(Login, Nonce),
+  Start = {<<"saslStart">>, 1, <<"mechanism">>, name(Hash),
+    <<"payload">>, {bin, bin, <<?GS2_HEADER/binary, First/binary>>}, <<"autoAuthorize">>, 1},
+  #{<<"conversationId">> := Id, <<"payload">> := {bin, bin, Challenge}} =
+    command(Connection, Database, Start),
+  {Signature, Final} = compose_second_message(Hash, Challenge, Login, Password, Nonce, First),
+  #{<<"payload">> := {bin, bin, Payload}, <<"done">> := Done} =
+    continue(Connection, Database, Id, Final),
+  verify_signature(Signature, Payload),
+  case Done of
+    true -> true;
+    false ->
+      #{<<"done">> := true} = continue(Connection, Database, Id, <<>>),
+      true
   end.
 
-%% @private
-scram_first_step(Connection, Database, Login, Password) ->
-  RandomBString = mc_utils:random_nonce(?RANDOM_LENGTH),
-  FirstMessage = compose_first_message(Login, RandomBString),
-  Message = <<?GS2_HEADER/binary, FirstMessage/binary>>,
-  {true, Res} = mc_connection_man:database_command(Connection, Database,
-    {<<"saslStart">>, 1, <<"mechanism">>, <<"SCRAM-SHA-1">>, <<"payload">>, {bin, bin, Message}, <<"autoAuthorize">>, 1}),
-  ConversationId = maps:get(<<"conversationId">>, Res, {}),
-  Payload = maps:get(<<"payload">>, Res),
-  scram_second_step(Connection, Database, Login, Password, Payload, ConversationId, RandomBString, FirstMessage).
+mechanism(auto, Connection, Database, Login) ->
+  Hello = command(Connection, <<"admin">>,
+    {<<"hello">>, 1, <<"saslSupportedMechs">>, <<Database/binary, ".", Login/binary>>}),
+  case lists:member(?SHA256, maps:get(<<"saslSupportedMechs">>, Hello, [])) of
+    true -> sha256;
+    false -> sha
+  end;
+mechanism(M, _, _, _) when M =:= scram_sha_256; M =:= ?SHA256 -> sha256;
+mechanism(M, _, _, _) when M =:= scram_sha_1; M =:= ?SHA1 -> sha;
+mechanism(M, _, _, _) -> error({unsupported_auth_mechanism, M}).
 
-%% @private
-scram_second_step(Connection, Database, Login, Password, {bin, bin, Decoded} = _Payload, ConversationId, RandomBString, FirstMessage) ->
-  {Signature, ClientFinalMessage} = compose_second_message(Decoded, Login, Password, RandomBString, FirstMessage),
-  {true, Res} = mc_connection_man:database_command(Connection, Database, {<<"saslContinue">>, 1, <<"conversationId">>, ConversationId,
-    <<"payload">>, {bin, bin, ClientFinalMessage}}),
-  scram_third_step(Connection, base64:encode(Signature), Res, ConversationId, Database).
+name(sha256) -> ?SHA256;
+name(sha) -> ?SHA1.
 
-%% @private
-scram_third_step(Connection, ServerSignature, Response, ConversationId, Database) ->
-  {bin, bin, Payload} = maps:get(<<"payload">>, Response),
-  Done = maps:get(<<"done">>, Response, false),
-  ParamList = parse_server_responce(Payload),
-  ServerSignature = mc_utils:get_value(<<"v">>, ParamList),
-  scram_forth_step(Connection, Done, ConversationId, Database).
+command(Connection, Database, Command) ->
+  {true, Response} = mc_connection_man:database_command(Connection, Database, Command),
+  Response.
 
-%% @private
-scram_forth_step(_, true, _, _) -> true;
-scram_forth_step(Connection, false, ConversationId, Database) ->
-  {true, Res} = mc_connection_man:database_command(Connection, Database, {<<"saslContinue">>, 1, <<"conversationId">>,
-    ConversationId, <<"payload">>, {bin, bin, <<>>}}),
-  true = maps:get(<<"done">>, Res, false).
+continue(Connection, Database, Id, Payload) ->
+  Command = {<<"saslContinue">>, 1, <<"conversationId">>, Id, <<"payload">>, {bin, bin, Payload}},
+  #{<<"conversationId">> := Id} = command(Connection, Database, Command).
 
-%% @private
-compose_first_message(Login, RandomBString) ->
-  UserName = <<<<"n=">>/binary, (mc_utils:encode_name(Login))/binary>>,
-  Nonce = <<<<"r=">>/binary, RandomBString/binary>>,
-  <<UserName/binary, <<",">>/binary, Nonce/binary>>.
+compose_first_message(Login, Nonce) ->
+  <<"n=", (mc_utils:encode_name(Login))/binary, ",r=", Nonce/binary>>.
 
-%% @private
-compose_second_message(Payload, Login, Password, RandomBString, FirstMessage) ->
-  ParamList = parse_server_responce(Payload),
-  R = mc_utils:get_value(<<"r">>, ParamList),
-  Nonce = <<<<"r=">>/binary, R/binary>>,
-  {0, ?RANDOM_LENGTH} = binary:match(R, [RandomBString], []),
-  S = mc_utils:get_value(<<"s">>, ParamList),
-  I = binary_to_integer(mc_utils:get_value(<<"i">>, ParamList)),
-  SaltedPassword = hi(mc_utils:pw_hash(Login, Password), base64:decode(S), I),
-  ChannelBinding = <<<<"c=">>/binary, (base64:encode(?GS2_HEADER))/binary>>,
-  ClientFinalMessageWithoutProof = <<ChannelBinding/binary, <<",">>/binary, Nonce/binary>>,
-  AuthMessage = <<FirstMessage/binary, <<",">>/binary, Payload/binary, <<",">>/binary, ClientFinalMessageWithoutProof/binary>>,
-  ServerSignature = generate_sig(SaltedPassword, AuthMessage),
-  Proof = generate_proof(SaltedPassword, AuthMessage),
-  {ServerSignature, <<ClientFinalMessageWithoutProof/binary, <<",">>/binary, Proof/binary>>}.
+compose_second_message(Hash, Challenge, Login, Password, Nonce, First) ->
+  #{<<"r">> := R, <<"s">> := Salt, <<"i">> := Count} = attributes(Challenge),
+  Size = byte_size(Nonce),
+  case R of
+    <<Nonce:Size/binary, _, _/binary>> -> ok;
+    _ -> error(invalid_scram_nonce)
+  end,
+  Iterations = binary_to_integer(Count),
+  case Iterations >= 4096 of
+    true -> ok;
+    false -> error({invalid_scram_iteration_count, Iterations})
+  end,
+  Salted = salted_password(Hash, Login, Password, base64:decode(Salt), Iterations),
+  Final = <<"c=", (base64:encode(?GS2_HEADER))/binary, ",r=", R/binary>>,
+  AuthMessage = <<First/binary, ",", Challenge/binary, ",", Final/binary>>,
+  ClientKey = crypto:mac(hmac, Hash, Salted, <<"Client Key">>),
+  ClientSignature = crypto:mac(hmac, Hash, crypto:hash(Hash, ClientKey), AuthMessage),
+  Proof = base64:encode(crypto:exor(ClientKey, ClientSignature)),
+  ServerKey = crypto:mac(hmac, Hash, Salted, <<"Server Key">>),
+  Signature = crypto:mac(hmac, Hash, ServerKey, AuthMessage),
+  {Signature, <<Final/binary, ",p=", Proof/binary>>}.
 
-%% @private
-generate_proof(SaltedPassword, AuthMessage) ->
-  ClientKey = mc_utils:hmac(SaltedPassword, <<"Client Key">>),
-  StoredKey = crypto:hash(sha, ClientKey),
-  Signature = mc_utils:hmac(StoredKey, AuthMessage),
-  ClientProof = xorKeys(ClientKey, Signature, <<>>),
-  <<<<"p=">>/binary, (base64:encode(ClientProof))/binary>>.
+salted_password(sha256, _, Password, Salt, Iterations) ->
+  crypto:pbkdf2_hmac(sha256, mc_saslprep:prepare(Password), Salt, Iterations, 32);
+salted_password(sha, Login, Password, Salt, Iterations) ->
+  crypto:pbkdf2_hmac(sha, mc_utils:pw_hash(Login, Password), Salt, Iterations, 20).
 
-%% @private
-generate_sig(SaltedPassword, AuthMessage) ->
-  ServerKey = mc_utils:hmac(SaltedPassword, "Server Key"),
-  mc_utils:hmac(ServerKey, AuthMessage).
+verify_signature(Signature, Payload) ->
+  Expected = base64:encode(Signature),
+  case attributes(Payload) of
+    #{<<"e">> := Error} -> error({scram_error, Error});
+    #{<<"v">> := Value} when byte_size(Value) =:= byte_size(Expected) ->
+      case crypto:hash_equals(Expected, Value) of
+        true -> ok;
+        false -> error(invalid_server_signature)
+      end;
+    _ -> error(invalid_server_signature)
+  end.
 
-%% @private
-hi(Password, Salt, Iterations) ->
-  crypto:pbkdf2_hmac(sha, Password, Salt, Iterations, 20).
-
-%% @private
-xorKeys(<<>>, _, Res) -> Res;
-xorKeys(<<FA, RestA/binary>>, <<FB, RestB/binary>>, Res) ->
-  xorKeys(RestA, RestB, <<Res/binary, <<(FA bxor FB)>>/binary>>).
-
-%% @private
-parse_server_responce(Response) ->
-  ParamList = binary:split(Response, <<",">>, [global]),
-  lists:map(
-    fun(Param) ->
-      [K, V] = binary:split(Param, <<"=">>),
-      {K, V}
-    end, ParamList).
+attributes(Payload) ->
+  lists:foldl(fun(Field, Acc) ->
+    case binary:split(Field, <<"=">>) of
+      [<<Key>>, Value] when Key =/= $m, not is_map_key(<<Key>>, Acc) -> Acc#{<<Key>> => Value};
+      _ -> error(invalid_scram_attribute)
+    end
+  end, #{}, binary:split(Payload, <<",">>, [global])).
