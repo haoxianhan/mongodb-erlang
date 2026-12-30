@@ -50,6 +50,7 @@ next(Cursor) ->
 next(Cursor, Timeout) ->
   try gen_server:call(Cursor, {next, Timeout}, Timeout)
   catch
+    exit:{normal, _} -> error;
     exit:{noproc, _} -> error
   end.
 
@@ -61,6 +62,7 @@ next_batch(Cursor) ->
 next_batch(Cursor, Timeout) ->
   try gen_server:call(Cursor, {next_batch, Timeout}, Timeout)
   catch
+    exit:{normal, _} -> error;
     exit:{noproc, _} -> error
   end.
 
@@ -72,6 +74,7 @@ rest(Cursor) ->
 rest(Cursor, Timeout) ->
   try gen_server:call(Cursor, {rest, infinity, Timeout}, Timeout)
   catch
+    exit:{normal, _} -> error;
     exit:{noproc, _} -> error
   end.
 
@@ -83,6 +86,7 @@ take(Cursor, Limit) ->
 take(Cursor, Limit, Timeout) ->
   try gen_server:call(Cursor, {rest, Limit, Timeout}, Timeout)
   catch
+    exit:{normal, _} -> error;
     exit:{noproc, _} -> error
   end.
 
@@ -97,7 +101,10 @@ foldl(Fun, Acc, Cursor, Max) ->
 foldl(_Fun, Acc, _Cursor, 0, _Timeout) ->
   Acc;
 foldl(Fun, Acc, Cursor, infinity, Timeout) ->
-  lists:foldl(Fun, Acc, rest(Cursor, Timeout));
+  case rest(Cursor, Timeout) of
+    error -> Acc;
+    Docs -> lists:foldl(Fun, Acc, Docs)
+  end;
 foldl(Fun, Acc, Cursor, Max, Timeout) ->
   case next(Cursor, Timeout) of
     error -> Acc;
@@ -143,6 +150,9 @@ handle_call({next, Timeout}, _From, State) ->
     {Reply, UpdatedState} ->
       {reply, Reply, UpdatedState}
   end;
+handle_call({rest, infinity, Timeout}, _From, State) ->
+  {Docs, UpdatedState} = rest_i(State, infinity, Timeout),
+  {stop, normal, Docs, UpdatedState};
 handle_call({rest, Limit, Timeout}, _From, State) ->
   case rest_i(State, Limit, Timeout) of
     {{}, UpdatedState} ->

@@ -82,11 +82,8 @@ test_positive_batchsize_returns_multiple_batches(Config) ->
   {ok, Cursor} = mc_worker_api:find(Connection, Collection, #{}, #{batchsize => 5}),
   
   %% Should be able to get all 20 documents by iterating the cursor
-  Docs = mc_cursor:rest(Cursor),
-  ?assertEqual(20, length(Docs)),
-  
-  %% Cursor should be exhausted
-  ?assertEqual({}, mc_cursor:next(Cursor)).
+  Docs = rest_and_wait_for_close(Cursor),
+  ?assertEqual(20, length(Docs)).
 
 test_negative_batchsize_acts_as_limit(Config) ->
   Connection = ?config(connection, Config),
@@ -122,11 +119,19 @@ test_negative_batchsize_closes_cursor(Config) ->
   {ok, Cursor} = mc_worker_api:find(Connection, Collection, #{}, #{batchsize => -10}),
   
   %% Get first batch
+  Docs = rest_and_wait_for_close(Cursor),
+  ?assertEqual(10, length(Docs)).
+
+rest_and_wait_for_close(Cursor) ->
+  Ref = monitor(process, Cursor),
   Docs = mc_cursor:rest(Cursor),
-  ?assertEqual(10, length(Docs)),
-  
-  %% Cursor should be closed (no more documents available)
-  ?assertEqual({}, mc_cursor:next(Cursor)).
+  receive
+    {'DOWN', Ref, process, Cursor, Reason} ->
+      ?assertEqual(normal, Reason),
+      Docs
+  after 1000 ->
+    ct:fail(cursor_still_alive_after_rest)
+  end.
 
 test_batchsize_with_skip(Config) ->
   Connection = ?config(connection, Config),
